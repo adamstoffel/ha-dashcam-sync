@@ -14,7 +14,7 @@ import hashlib
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -79,6 +79,7 @@ def build_queue(
     recs: list[Recording],
     mode: SyncMode,
     recent_minutes: int,
+    started: Collection[Recording] = (),
 ) -> list[Recording]:
     """Order the clips to fetch.
 
@@ -90,10 +91,16 @@ def build_queue(
 
     ``events_only`` stops after events and parking; ``events_first`` also
     takes the recent window; ``everything`` drains the whole queue.
+
+    ``started`` are clips an earlier visit left partly downloaded. A normal one
+    ranks with the recent window, ahead of it: the camera records on between
+    visits, so it has usually slid out of the window and would never be finished.
     """
     normal = [r for r in recs if r.kind is Kind.NORMAL]
     newest = max((r.start for r in normal), default=None)
     window_start = newest - dt.timedelta(minutes=recent_minutes) if newest is not None else None
+
+    partial = {r.path for r in started}
 
     def bucket(rec: Recording) -> int:
         if rec.kind is Kind.EVENT:
@@ -101,12 +108,21 @@ def build_queue(
         if rec.kind is Kind.PARKING:
             return 1
         if rec.kind is Kind.NORMAL:
-            return 2 if window_start is not None and rec.start >= window_start else 3
+            recent = window_start is not None and rec.start >= window_start
+            return 2 if recent or rec.path in partial else 3
         return 4
 
     limit = {"events_only": 1, "events_first": 2, "everything": 4}[mode]
     chosen = [r for r in recs if bucket(r) <= limit]
-    chosen.sort(key=lambda r: (bucket(r), -r.start.timestamp(), CHANNEL_ORDER[r.channel], r.path))
+    chosen.sort(
+        key=lambda r: (
+            bucket(r),
+            r.path not in partial,
+            -r.start.timestamp(),
+            CHANNEL_ORDER[r.channel],
+            r.path,
+        )
+    )
     return chosen
 
 
@@ -570,7 +586,8 @@ class CameraWorker:
         mode: SyncMode = self.camera.sync_mode or sync.mode
         catalog = self.ctx.catalog
         pending: list[tuple[Recording, ClipRow]] = []
-        for rec in build_queue(recs, mode, sync.recent_minutes):
+        started = [r for r in recs if catalog.has_partial(self.camera.id, r)]
+        for rec in build_queue(recs, mode, sync.recent_minutes, started):
             if catalog.is_known_done(self.camera.id, rec):
                 catalog.refresh_listing(self.camera.id, rec)
                 continue

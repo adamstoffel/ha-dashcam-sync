@@ -258,6 +258,15 @@ class Catalog:
             row = self._conn.execute(f"SELECT status FROM clips WHERE {where}", args).fetchone()
         return row is not None and row["status"] in ("done", "deleted")
 
+    def has_partial(self, camera: str, rec: Recording) -> bool:
+        """An earlier visit saved part of this clip and did not finish it."""
+        where, args = self._identity(camera, rec)
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT status, offset FROM clips WHERE {where}", args
+            ).fetchone()
+        return row is not None and row["status"] not in ("done", "deleted") and row["offset"] > 0
+
     def set_verified_size(self, clip_id: int, size: int) -> None:
         """The size the download proved, saved before the file is placed."""
         with self._lock:
