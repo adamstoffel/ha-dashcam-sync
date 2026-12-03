@@ -7,6 +7,7 @@ and the next visit finishes the download without fetching bytes twice.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import os
 import time
@@ -20,7 +21,9 @@ import pytest_asyncio
 import dashcam_sync.drivers.http as http_mod
 from dashcam_sync.catalog import TARGET_LOCAL, TARGET_NETWORK, Catalog
 from dashcam_sync.drivers.http import parse_content_range
-from dashcam_sync.options import StorageOptions
+from dashcam_sync.engine import build_queue
+from dashcam_sync.models import Channel, Kind, Recording
+from dashcam_sync.options import StorageOptions, SyncOptions
 from dashcam_sync.storage import StorageManager
 from fakecam import FakeCamera, make_bytes
 from test_engine import Env, make_env
@@ -646,3 +649,41 @@ def test_drivers_report_whether_their_listing_is_complete() -> None:
 
     for cls in DRIVERS:
         assert cls(CameraHttp(None)).listing_complete is True  # type: ignore[arg-type]
+
+
+async def test_a_partial_clip_older_than_the_recent_window_is_still_resumed(
+    tmp_path: Path, session: aiohttp.ClientSession, novatek_cam: FakeCamera
+) -> None:
+    """Events first: by the next visit the camera has recorded on, so the interrupted
+    clip is outside the recent window. It must be finished, not left on disk forever."""
+    novatek_cam.add_novatek(BIG_NAME, BIG, time="2026/11/22 10:15:00")
+    sync = SyncOptions(mode="events_first", recent_minutes=10, remux_to_mp4=False, thumbnails=False)
+    env = make_env(tmp_path, session, novatek_cam, sync=sync)
+    try:
+        novatek_cam.faults.drop_after = 30_000
+        first = await env.session()
+        assert first.result == "link_lost"
+
+        novatek_cam.faults.drop_after = None
+        novatek_cam.add_novatek("20261122_141500_F.MP4", SMALL, time="2026/11/22 14:15:00")
+        novatek_cam.range_requests.clear()
+        second = await env.session()
+
+        assert second.result == "ok" and second.clips == 2 and second.resumed == 1
+        assert [r for p, r in novatek_cam.range_requests if BIG_NAME in p] == ["bytes=30000-"]
+        assert env.catalog.unfinished("car") == []
+    finally:
+        await env.post.stop()
+        env.catalog.close()
+
+
+def test_a_started_clip_is_fetched_after_events_and_ahead_of_recent_ones() -> None:
+    def rec(name: str, hour: int, kind: Kind = Kind.NORMAL) -> Recording:
+        start = dt.datetime(2026, 11, 22, hour, tzinfo=dt.UTC)
+        return Recording(path=name, size=1, start=start, kind=kind, channel=Channel.FRONT)
+
+    old, new, event = rec("old", 10), rec("new", 14), rec("event", 9, Kind.EVENT)
+    queue = build_queue([old, new, event], "events_first", 10, started=[old])
+    assert [r.path for r in queue] == ["event", "old", "new"]
+    # Events only still means events only.
+    assert [r.path for r in build_queue([old, event], "events_only", 10, [old])] == ["event"]

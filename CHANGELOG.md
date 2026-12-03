@@ -4,6 +4,7 @@ All notable changes to the integration and the app. Both are released together w
 
 ## Unreleased
 
+- Fixed: with **Events first**, an interrupted normal clip was usually never finished: by the next visit the camera had recorded on and the clip was outside the recent window, so its partial file stayed on disk. A partly downloaded clip is now fetched ahead of the recent window.
 - The app store offers 2026.12.0b1. Its release published the images and the integration, but the step meant to set the app store's version could not write to the protected `main` without a deploy key, so Home Assistant kept offering 2026.11.0b2.
 - Releasing no longer needs a deploy key, a secret or a ruleset bypass: after the Release workflow, a pull request sets `version` in the app's `config.yaml`, and the workflow's last job says exactly what it changes. CI refuses a `config.yaml` version whose images are not published, so the app store still cannot offer a version it cannot pull, even if that pull request is opened too early. See CONTRIBUTING, *Branches and releases*.
 - While Dashcam Sync is in beta, turn on HACS's **Pre-release** switch for it. Without it HACS hides every release and offers the newest commit on `main` (a name like `8ee1e4a`) as an update. The install guide and troubleshooting page say how.
