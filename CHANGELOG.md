@@ -4,6 +4,7 @@ All notable changes to the integration and the app. Both are released together w
 
 ## Unreleased
 
+- Fixed: with **Events first**, an interrupted normal clip was usually never finished: by the next visit the camera had recorded on and the clip was outside the recent window, so its partial file stayed on disk. A partly downloaded clip is now fetched ahead of the recent window.
 - Fixed: when the Supervisor itself reports that the camera's Wi-Fi did not come up ("Activating connection failed"), the wizard now says whether the camera refused the password or is out of range, as it does when the link fails later, instead of showing the steps to join by hand.
 - The camera's Wi-Fi password can be shown while typing it in the wizard (**Show**).
 - Joining a camera's Wi-Fi is tried up to three times. A weak signal at Home Assistant's adapter slows the handshake, and the camera then drops the client as if the password were wrong; a later try often gets through. A link that NetworkManager gave up on is noticed within seconds instead of after 45. The wizard's message and the troubleshooting page name the weak signal, another connected device and a wrong password.
