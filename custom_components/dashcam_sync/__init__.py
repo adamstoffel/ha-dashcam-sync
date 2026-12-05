@@ -159,7 +159,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) 
             except Exception as err:  # keep going: the remaining cameras still need disconnecting
                 _LOGGER.warning("Could not disconnect the Wi-Fi for %s: %s", camera_id, err)
 
-    coordinator.unsafe_handler = _disconnect_unsafe
+    coordinator.async_set_unsafe_handler(_disconnect_unsafe)
 
     join_locks: dict[str, asyncio.Lock] = {}
 

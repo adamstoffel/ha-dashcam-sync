@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 from datetime import timedelta
 from unittest.mock import patch
@@ -250,6 +251,57 @@ async def test_a_snapshot_on_reconnect_disconnects_flagged_cameras(
         fake_api.push({"type": "snapshot", **fake_api.status})  # an older app: no such key
         await hass.async_block_till_done()
         disconnect.assert_awaited_once()
+
+
+async def test_flags_in_the_first_status_disconnect_the_wifi(
+    hass: HomeAssistant, fake_api: FakeApi, entry: MockConfigEntry
+) -> None:
+    """The first status is read before the kill switch is set up: its flags still count."""
+    fake_api.status["route_unsafe"] = ["family_car"]
+    with patch("custom_components.dashcam_sync.async_disconnect") as disconnect:
+        await setup_entry(hass, entry)
+        disconnect.assert_awaited_once_with(hass, "wlan0")
+
+
+async def test_flags_in_a_polled_status_disconnect_the_wifi(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """With the push socket down, the regular status read is all that brings the flags."""
+    coordinator = loaded.runtime_data.coordinator
+    assert not coordinator.ws_connected
+    with patch("custom_components.dashcam_sync.async_disconnect") as disconnect:
+        fake_api.status["route_unsafe"] = ["family_car"]
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        disconnect.assert_awaited_once_with(hass, "wlan0")
+        fake_api.status["route_unsafe"] = []
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        disconnect.assert_awaited_once()
+
+
+async def test_a_camera_is_disconnected_once_at_a_time(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """The push and the status read after it carry the same flag: one disconnect runs."""
+    release = asyncio.Event()
+
+    async def slow(_hass: HomeAssistant, _interface: str) -> None:
+        await release.wait()
+
+    with patch("custom_components.dashcam_sync.async_disconnect", side_effect=slow) as disconnect:
+        fake_api.push({"type": "safety", "route_unsafe": ["family_car"]})
+        await asyncio.sleep(0.05)
+        fake_api.status["route_unsafe"] = ["family_car"]
+        await loaded.runtime_data.coordinator.async_refresh()
+        await asyncio.sleep(0.05)
+        assert disconnect.await_count == 1
+        release.set()
+        await hass.async_block_till_done()
+        # Done: a camera still flagged afterwards (a reconnect, say) is disconnected again.
+        fake_api.push({"type": "snapshot", **fake_api.status})
+        await hass.async_block_till_done()
+        assert disconnect.await_count == 2
 
 
 async def test_disconnect_failure_is_logged(
