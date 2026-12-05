@@ -146,7 +146,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) 
     entry.async_on_unload(coordinator.async_add_listener(_sync_issues))
 
     async def _disconnect_unsafe(camera_ids: list[str]) -> None:
-        """Kill switch: the default route moved, so drop the hotspot profile now."""
+        """Kill switch: drop the hotspot profile now.
+
+        The app asks when the default route moved onto a camera's Wi-Fi, or when a joined
+        camera's network overlaps a network Home Assistant is on. Taking the interface
+        down (enabled: false) also stops it from joining again by itself.
+        """
         for camera_id in camera_ids:
             try:
                 wifi = await api.async_wifi(camera_id)
@@ -154,7 +159,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) 
             except Exception as err:  # keep going: the remaining cameras still need disconnecting
                 _LOGGER.warning("Could not disconnect the Wi-Fi for %s: %s", camera_id, err)
 
-    coordinator.unsafe_handler = _disconnect_unsafe
+    coordinator.async_set_unsafe_handler(_disconnect_unsafe)
 
     join_locks: dict[str, asyncio.Lock] = {}
 

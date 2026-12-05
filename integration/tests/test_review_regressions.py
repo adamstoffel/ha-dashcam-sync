@@ -136,10 +136,26 @@ async def test_the_kill_switch_keeps_going_after_one_camera_fails(
     disconnect.assert_awaited_once_with(hass, "wlan1")
 
 
-async def test_unknown_overlap_results_get_a_translated_error(
+async def test_any_blocked_overlap_report_gets_the_translated_error(
     hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
 ) -> None:
-    fake_api.overlap = {"result": "something_new", "blocked": True, "conflicts": []}
+    """Whatever result an app reports, a blocked camera network shows a translated error."""
+    for report in (
+        {"result": "something_new", "blocked": True, "conflicts": []},
+        {"blocked": True},
+    ):
+        fake_api.overlap = report
+        result = await hass.config_entries.options.async_init(loaded.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "wifi"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"camera": "family_car"}
+        )
+        assert result["errors"] == {"base": "subnet_overlap"}
+        assert result["description_placeholders"]["conflicts"] == "-"
+    # Not checked yet (the app has no network data): its own message, still no join.
+    fake_api.overlap = {"result": "network_unknown", "blocked": True, "conflicts": []}
     result = await hass.config_entries.options.async_init(loaded.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "wifi"}
@@ -147,16 +163,7 @@ async def test_unknown_overlap_results_get_a_translated_error(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"camera": "family_car"}
     )
-    assert result["errors"] == {"base": "overlap_blocked"}
-    fake_api.overlap = {"blocked": True}  # no result at all
-    result = await hass.config_entries.options.async_init(loaded.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "wifi"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"camera": "family_car"}
-    )
-    assert result["errors"] == {"base": "overlap_blocked"}
+    assert result["errors"] == {"base": "network_unknown"}
 
 
 async def test_network_storage_entities_appear_when_the_target_is_added_later(
@@ -258,6 +265,69 @@ async def test_a_snapshot_or_hub_push_during_a_status_read_also_wins(
         await coordinator.async_force_refresh()
     await hass.async_block_till_done()
     assert coordinator.data["storage"]["used_bytes"] == 123_456_789
+
+
+@pytest.mark.parametrize(("push_rev", "taken_down"), [(10, True), (11, False)])
+async def test_a_newer_safety_push_overrides_the_flags_in_a_status_answer(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi, push_rev: int, taken_down: bool
+) -> None:
+    """The answer still flags the camera, but a push numbered after it says it is safe
+    again (it rejoined on a clear network): its new connection is left alone."""
+    coordinator = loaded.runtime_data.coordinator
+    answer = {**copy.deepcopy(fake_api.status), "rev": 10, "route_unsafe": ["family_car"]}
+    real = fake_api.async_status
+    pushed = False
+
+    async def read_with_a_push_in_flight() -> dict:
+        nonlocal pushed
+        await real()
+        if not pushed:
+            pushed = True
+            fake_api.push({"type": "safety", "rev": push_rev, "route_unsafe": []})
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return answer
+
+    with (
+        patch("custom_components.dashcam_sync.async_disconnect") as disconnect,
+        patch.object(fake_api, "async_status", read_with_a_push_in_flight),
+    ):
+        await coordinator.async_force_refresh()
+        await hass.async_block_till_done()
+    assert disconnect.await_count == (1 if taken_down else 0)
+    assert coordinator.data["route_unsafe"] == (["family_car"] if taken_down else [])
+
+
+async def test_a_safety_push_during_the_clip_lookup_still_wins(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """A status read also looks up a camera's newest event clip; a push that arrives
+    during that lookup is newer than the answer too, and must win over it."""
+    coordinator = loaded.runtime_data.coordinator
+    answer = {**copy.deepcopy(fake_api.status), "rev": 10, "route_unsafe": ["family_car"]}
+    answer["cameras"]["family_car"]["last_event_clip"] = "2026-11-22T11:00:00+00:00"  # new
+    real_clips = fake_api.async_clips
+    pushed = False
+
+    async def clips_with_a_push_in_flight(**filters: object) -> list:
+        nonlocal pushed
+        if not pushed:
+            pushed = True
+            fake_api.push({"type": "safety", "rev": 11, "route_unsafe": []})
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return await real_clips(**filters)
+
+    with (
+        patch("custom_components.dashcam_sync.async_disconnect") as disconnect,
+        patch.object(fake_api, "async_status", AsyncMock(return_value=answer)),
+        patch.object(fake_api, "async_clips", clips_with_a_push_in_flight),
+    ):
+        await coordinator.async_force_refresh()
+        await hass.async_block_till_done()
+    assert pushed  # the lookup ran, with the push arriving during it
+    disconnect.assert_not_awaited()
+    assert coordinator.data["route_unsafe"] == []
 
 
 @pytest.mark.parametrize(("push_rev", "wins"), [(9, False), (10, False), (11, True)])

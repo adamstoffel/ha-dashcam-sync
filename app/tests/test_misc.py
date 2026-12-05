@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dashcam_sync.events import EventBus
 from dashcam_sync.models import Caps, DeviceInfo, Recording, utc
-from dashcam_sync.netblock import tcp_probe
+from dashcam_sync.network import tcp_probe
 from dashcam_sync.restoreflag import RestoreFlags
 
 

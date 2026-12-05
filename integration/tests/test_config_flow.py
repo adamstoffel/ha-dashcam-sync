@@ -22,7 +22,7 @@ from custom_components.dashcam_sync.const import (
     CONF_TOKEN,
     DOMAIN,
 )
-from custom_components.dashcam_sync.wifi import WifiInterface, WifiUnavailable
+from custom_components.dashcam_sync.wifi import WifiInterface, WifiLinkFailed, WifiUnavailable
 
 from .conftest import FakeApi
 
@@ -121,6 +121,62 @@ async def test_hassio_discovery_bad_payload_and_unreachable(
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "cannot_connect"
 
 
+async def test_a_reinstalled_app_replaces_its_old_discovery_card(
+    hass: HomeAssistant, fake_api: FakeApi
+) -> None:
+    """Two cards for one app: the earlier install's token is gone, so only the new stays."""
+    old = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_HASSIO}, data=discovery(token="old")
+    )
+    assert old["step_id"] == "hassio_confirm"
+    fake_api.info["instance"] = "inst-reinstalled"  # a reinstall is a new instance
+    new = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_HASSIO}, data=discovery(token="new")
+    )
+    assert new["step_id"] == "hassio_confirm"
+    left = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [f["flow_id"] for f in left] == [new["flow_id"]]
+
+    # Another app (another slug) keeps its own card.
+    other = HassioServiceInfo(
+        config={"host": "h2", "port": 8100, "token": "t"}, name="x", slug="other_app", uuid="u2"
+    )
+    fake_api.info["instance"] = "inst-other"
+    await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_HASSIO}, data=other
+    )
+    assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 2
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("token_gone", "discovery_outdated"),
+        ("other_instance", "discovery_outdated"),
+        ("app_down", "cannot_connect"),  # not outdated: the app is just not answering
+        ("other_api", "incompatible_api"),
+    ],
+)
+async def test_an_outdated_card_creates_no_entry(
+    hass: HomeAssistant, fake_api: FakeApi, change: str, reason: str
+) -> None:
+    """Confirming checks the app again: an entry that cannot connect is never created."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_HASSIO}, data=discovery()
+    )
+    if change == "token_gone":
+        fake_api.error = DashcamSyncAuthError("token rotated")
+    elif change == "other_instance":
+        fake_api.info["instance"] = "inst-reinstalled"
+    elif change == "app_down":
+        fake_api.error = DashcamSyncConnectionError("timeout")
+    else:
+        fake_api.info["api_version"] = 99
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == reason
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
 async def test_reauth(hass: HomeAssistant, fake_api: FakeApi, loaded: MockConfigEntry) -> None:
     result = await loaded.start_reauth_flow(hass)
     assert result["step_id"] == "reauth_confirm"
@@ -204,8 +260,8 @@ async def test_wifi_applies_the_profile(
         result = await start_wifi(hass, loaded)
         assert result["step_id"] == "wifi_apply" and result["type"] is FlowResultType.FORM
         placeholders = result["description_placeholders"]
-        assert placeholders["ssid"] == "CAMWIFI" and placeholders["address"] == "192.168.1.253"
-        assert placeholders["prefix"] == "30" and placeholders["block"] == "192.168.1.252/30"
+        assert placeholders["ssid"] == "CAMWIFI" and placeholders["address"] == "192.168.200.254"
+        assert placeholders["prefix"] == "24" and placeholders["subnet"] == "192.168.200.0/24"
         result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     profile = apply.call_args.args[1]
@@ -213,25 +269,45 @@ async def test_wifi_applies_the_profile(
     assert fake_api.calls_named("overlap")  # the check ran before anything was connected
 
 
-@pytest.mark.parametrize(
-    ("result_key", "error"),
-    [
-        ("device_in_block", "overlap_device_in_block"),
-        ("address_in_use", "overlap_address_in_use"),
-        ("camera_collides", "overlap_camera_collides"),
-    ],
-)
-async def test_wifi_never_connects_when_the_block_is_blocked(
-    hass: HomeAssistant, fake_api: FakeApi, loaded: MockConfigEntry, result_key: str, error: str
+async def test_wifi_never_joins_a_camera_network_that_overlaps_home(
+    hass: HomeAssistant, fake_api: FakeApi, loaded: MockConfigEntry
 ) -> None:
-    fake_api.overlap = {"result": result_key, "blocked": True, "conflicts": ["192.168.1.255"]}
+    fake_api.overlap = {"result": "subnet_overlap", "blocked": True,
+                        "conflicts": ["192.168.0.0/24 (home network)", "172.30.32.0/23 (app network)"]}  # fmt: skip
     with patch(
         "custom_components.dashcam_sync.config_flow.async_apply_profile", new=AsyncMock()
     ) as apply:
         result = await start_wifi(hass, loaded)
-        assert result["type"] is FlowResultType.FORM and result["errors"] == {"base": error}
-        assert result["description_placeholders"]["conflicts"] == "192.168.1.255"
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "subnet_overlap"}
+        placeholders = result["description_placeholders"]
+        assert (
+            placeholders["conflicts"]
+            == "192.168.0.0/24 (home network), 172.30.32.0/23 (app network)"
+        )
+        assert placeholders["subnet"] == "192.168.200.0/24"
     apply.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("visible", "error"),
+    [([{"ssid": "CAMWIFI"}], "wrong_password"), ([{"ssid": "HOME"}], "not_in_range")],
+)
+async def test_wifi_says_why_the_link_did_not_come_up(
+    hass: HomeAssistant, loaded: MockConfigEntry, visible: list[dict], error: str
+) -> None:
+    """The Supervisor took the profile and the link failed: not a case for the by-hand steps."""
+    W = "custom_components.dashcam_sync.config_flow"
+    with (
+        patch(f"{W}.async_list_wifi_interfaces", return_value=[WifiInterface("wlan0", False, True, None)]),
+        patch(f"{W}.async_apply_profile", side_effect=WifiLinkFailed("Activating connection failed")),
+        patch("custom_components.dashcam_sync.wifi.async_scan_access_points", return_value=visible),
+    ):  # fmt: skip
+        result = await start_wifi(hass, loaded)
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "wifi_apply"
+    assert result["errors"] == {"base": error}
+    assert result["description_placeholders"]["ssid"] == "CAMWIFI"
 
 
 async def test_wifi_no_adapter(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -251,7 +327,7 @@ async def test_wifi_falls_back_to_manual_steps(
     ):
         result = await start_wifi(hass, loaded)
     assert result["step_id"] == "wifi_manual"
-    assert result["description_placeholders"]["address"] == "192.168.1.253"
+    assert result["description_placeholders"]["address"] == "192.168.200.254"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -295,3 +371,22 @@ async def test_wifi_without_hotspot_cameras_or_app(
         result["flow_id"], {"camera": "family_car"}
     )
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "app_unavailable"
+
+
+async def test_wifi_from_an_older_app_says_to_update_it(
+    hass: HomeAssistant, fake_api: FakeApi, loaded: MockConfigEntry
+) -> None:
+    """An older app's point-to-point profile is never written over a working one."""
+    fake_api.options = {"cameras": [{"id": "family_car", "connection": "hotspot"}]}
+    fake_api.wifi = {**fake_api.wifi, "static_address": "192.168.0.254/32",
+                     "gateway": "192.168.0.1"}  # fmt: skip
+    result = await hass.config_entries.options.async_init(loaded.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "wifi"}
+    )
+    with patch("custom_components.dashcam_sync.config_flow.async_apply_profile") as apply:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"camera": "family_car"}
+        )
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "app_outdated"
+    apply.assert_not_called()

@@ -7,13 +7,14 @@ The app only reads link state and checks that the default route is safe.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from .detect import candidate_hosts, split_host
 from .drivers.http import tcp_open
-from .netblock import IPv4Net, parse_networks, tcp_probe
+from .netblock import IPv4Net, parse_networks
 from .options import CameraOptions
 from .supervisor import SupervisorClient, SupervisorError
 
@@ -47,6 +48,60 @@ class Interface:
             "ssid": self.ssid,
             "signal": self.signal,
         }
+
+
+async def tcp_probe(ip: str, ports: tuple[int, ...] = (80, 443), timeout: float = 1.0) -> str:
+    """How something answers at ``ip``: ping, an accepted or a refused TCP port.
+
+    Returns ``""`` when nothing does. A refused connection normally proves a host
+    exists (it sent a reset), so it counts, but it is named, because a firewall
+    rejecting on the host's behalf looks the same.
+    """
+    if await _ping(ip, timeout):
+        return "answers ping"
+
+    async def one(port: int) -> str:
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
+        except ConnectionRefusedError:
+            return f"refused a connection on port {port} (no ping answer)"
+        except (TimeoutError, OSError):
+            return ""
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
+        return f"accepts connections on port {port}"
+
+    results = await asyncio.gather(*(one(p) for p in ports))
+    accepted = [r for r in results if r.startswith("accepts")]
+    return (accepted or [r for r in results if r] or [""])[0]
+
+
+async def _ping(ip: str, timeout: float) -> bool:
+    binary = shutil.which("ping")
+    if binary is None:
+        return False
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            binary,
+            "-c",
+            "1",
+            "-W",
+            "1",
+            ip,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            code = await asyncio.wait_for(proc.wait(), timeout + 1)
+        except TimeoutError:
+            proc.kill()
+            return False
+    except OSError:
+        return False
+    return code == 0
 
 
 def parse_interfaces(info: dict[str, Any]) -> list[Interface]:
@@ -83,6 +138,11 @@ class NetworkMonitor:
         self.error: str | None = None
 
     @property
+    def supervised(self) -> bool:
+        """Reading Home Assistant's networks from the Supervisor (not the dev mode)."""
+        return self._client is not None
+
+    @property
     def known(self) -> bool:
         """True once real data has arrived (False in dev mode)."""
         return self.updated > 0
@@ -115,6 +175,11 @@ class NetworkMonitor:
     @property
     def has_wifi_adapter(self) -> bool:
         return bool(self.wireless_interfaces)
+
+    def joined_to(self, interface: str | None, ssid: str | None) -> bool:
+        """Is ``interface`` up on the network named ``ssid``? Only a known SSID counts."""
+        iface = self.interface(interface)
+        return bool(ssid and iface is not None and iface.connected and iface.ssid == ssid)
 
     def home_networks(self, exclude: set[str] | None = None) -> list[IPv4Net]:
         exclude = exclude or set()

@@ -43,7 +43,13 @@ def test_security_rating_is_the_maximum() -> None:
 
 
 def test_manifest_basics() -> None:
-    assert CONFIG["version"] == __version__
+    # The app store version may lag the code's until the release publishes the images
+    # (scripts/check_versions.py), but never runs ahead of it.
+    def key(v: str) -> tuple[int, ...]:
+        y, m, p, b = re.fullmatch(r"(\d{4})\.(\d+)\.(\d+)(?:b(\d+))?", v).groups()  # type: ignore[union-attr]
+        return int(y), int(m), int(p), int(b) if b else 1_000_000
+
+    assert key(CONFIG["version"]) <= key(__version__)
     assert CONFIG["slug"] == "dashcam_sync"
     assert CONFIG["arch"] == ["amd64", "aarch64"]  # armhf, armv7 and i386 now warn
     assert CONFIG["homeassistant"] == "2026.11.0"
@@ -134,14 +140,14 @@ def test_apparmor_is_small_and_explicit() -> None:
     assert "capability sys_admin" not in profile and "capability net_admin" not in profile
 
 
-def test_docs_carry_the_overlap_guide() -> None:
+def test_docs_carry_the_camera_network_guide() -> None:
     docs = (APP / "DOCS.md").read_text()
     for needle in (
-        "What the issue is.",
+        "Only a camera on a network of its own is supported.",
         "How to check it.",
-        "How to fix it, if needed.",
-        "claiming only a block of four addresses",
-        "192.168.1.252",
+        "How to fix an overlap.",
+        "Camera subnet",
+        "172.30.32.0/23",
         "travel router",
     ):
         assert needle in docs, needle

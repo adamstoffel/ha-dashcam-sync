@@ -34,7 +34,8 @@ type DashcamSyncConfigEntry = ConfigEntry[DashcamSyncRuntimeData]
 
 def _valid_hub(data: Payload, *, require_cameras: bool = False) -> bool:
     """The shapes the entities rely on, so one bad message cannot poison the state."""
-    checks = {"cameras": dict, "storage": dict, "issues": list, "network": dict, "overlap": dict}
+    checks = {"cameras": dict, "storage": dict, "issues": list, "network": dict, "overlap": dict,
+              "route_unsafe": list}  # fmt: skip
     if require_cameras and not isinstance(data.get("cameras"), dict):
         return False
     return all(isinstance(data[key], kind) for key, kind in checks.items() if key in data)
@@ -63,6 +64,7 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
         self._ws_task: asyncio.Task[None] | None = None
         self.ws_connected = False
         self.unsafe_handler: Callable[[list[str]], Any] | None = None
+        self._disconnecting: set[str] = set()  # cameras whose Wi-Fi is being taken down
         self.join_handler: Callable[[str], Any] | None = None
         self.scan_handler: Callable[[str, str], Any] | None = None
 
@@ -80,17 +82,21 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
         pushed: list[Payload] = []
         self._in_flight.append(pushed)
         try:
-            data = await self.api.async_status()
-        except DashcamSyncAuthError as err:
-            raise ConfigEntryAuthFailed from err
-        except DashcamSyncConnectionError as err:
-            raise UpdateFailed(f"cannot reach the Dashcam Sync app: {err}") from err
-        except DashcamSyncError as err:
-            raise UpdateFailed(str(err)) from err
+            try:
+                data = await self.api.async_status()
+            except DashcamSyncAuthError as err:
+                raise ConfigEntryAuthFailed from err
+            except DashcamSyncConnectionError as err:
+                raise UpdateFailed(f"cannot reach the Dashcam Sync app: {err}") from err
+            except DashcamSyncError as err:
+                raise UpdateFailed(str(err)) from err
+            await self._async_refresh_latest_events(data)
         finally:
+            # Kept until the last await: a push during the clip lookup is newer too.
             self._in_flight = [p for p in self._in_flight if p is not pushed]
         data = self._newer_of(data, pushed)
-        await self._async_refresh_latest_events(data)
+        # Read because the push socket is down or quiet: its safety pushes may never come.
+        self._take_down_unsafe(data.get("route_unsafe"))
         return data
 
     def _newer_of(self, answer: Payload, pushed: list[Payload]) -> Payload:
@@ -111,6 +117,8 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
             elif kind == "camera":
                 cameras = {**answer.get("cameras", {}), message["camera"]: message["status"]}
                 answer = {**answer, "cameras": cameras}
+            elif kind == "safety":
+                answer = {**answer, "route_unsafe": message["route_unsafe"]}
             else:
                 answer = {**answer, **message["hub"]}
         return answer
@@ -128,6 +136,36 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
                 return
             if clips:
                 self.latest_events[camera_id] = clips[0]
+
+    @callback
+    def async_set_unsafe_handler(self, handler: Callable[[list[str]], Any]) -> None:
+        """Set up the kill switch, and act on the flags in the status already read."""
+        self.unsafe_handler = handler
+        if self.data is not None:
+            self._take_down_unsafe(self.data.get("route_unsafe"))
+
+    @callback
+    def _take_down_unsafe(self, flagged: Any) -> None:
+        """Hand the cameras the app flags to the kill switch, one take-down at a time each.
+
+        The flags come in pushes and in every status read; a camera whose take-down is
+        still running is not handed over again (a push and the read after it agree).
+        """
+        handler = self.unsafe_handler
+        if handler is None or not isinstance(flagged, list):
+            return
+        unsafe = [c for c in dict.fromkeys(map(str, flagged)) if c not in self._disconnecting]
+        if not unsafe:
+            return
+        self._disconnecting.update(unsafe)
+
+        async def _run() -> None:
+            try:
+                await handler(unsafe)
+            finally:
+                self._disconnecting.difference_update(unsafe)
+
+        self.hass.async_create_task(_run())
 
     @callback
     def _note_push(self, message: Payload) -> None:
@@ -184,6 +222,9 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
             self._note_push(message)
             self.async_set_updated_data(snapshot)
             self.hass.async_create_task(self._async_refresh_latest_events(snapshot))
+            # A connect or reconnect: a camera whose Wi-Fi must come down (its network
+            # overlaps home, or the default route moved) may have been flagged meanwhile.
+            self._take_down_unsafe(snapshot.get("route_unsafe"))
             return
         if data is None:
             return
@@ -214,9 +255,14 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
         elif kind == "session":
             self._dispatch(message)
         elif kind == "safety":
-            unsafe = list(message.get("route_unsafe", []))
-            if unsafe and self.unsafe_handler is not None:
-                self.hass.async_create_task(self.unsafe_handler(unsafe))
+            flags = message.get("route_unsafe")
+            if isinstance(flags, list):
+                # Kept like any other pushed state: a status read in flight that is older
+                # than this push must not bring back a flag it has cleared.
+                safety = {"type": "safety", "rev": message.get("rev"), "route_unsafe": flags}
+                self._note_push(safety)
+                self.async_set_updated_data({**data, "route_unsafe": flags})
+                self._take_down_unsafe(flags)
             self.hass.async_create_task(self.async_force_refresh(immediate=False))
         elif kind == "scan_wifi":
             interface, request = message.get("interface"), message.get("request")

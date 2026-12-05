@@ -26,7 +26,13 @@ from .detect import detect
 from .errors import ConfigError, DashcamError, UnsupportedCamera
 from .hostcheck import validate_camera_host
 from .models import Kind
-from .options import CameraOptions, RetentionOptions, StorageOptions, SyncOptions
+from .options import (
+    CameraOptions,
+    RetentionOptions,
+    StorageOptions,
+    SyncOptions,
+    network_problem,
+)
 from .profile import capture_profile
 from .storage import attached_storage
 from .supervisor import SupervisorError
@@ -284,39 +290,42 @@ async def camera_delete(request: web.Request) -> web.Response:
 
 
 async def camera_wifi(request: web.Request) -> web.Response:
-    """Hotspot credentials and the address block, for the integration only."""
+    """Hotspot credentials and the camera's network, for the integration only."""
     d, cam = _camera(request)
     if not request.app[SECRETS]:
         return _error(403, "credentials are only served on the token API")
     if cam.connection != "hotspot":
         return _error(400, "not a hotspot camera")
-    block = d.block_for(cam)
+    try:
+        net = d.network_for(cam)
+    except ConfigError:
+        # No IP to work the network out from: no profile to join with (the network check
+        # refuses it), but the kill switch still needs the interface to take down.
+        net = None
     return web.json_response(
         {
             "interface": cam.interface,
             "ssid": cam.ssid,
             "password": cam.wifi_password,
-            "static_address": block.static_address,
-            "block": str(block.network),
-            "camera": str(block.camera),
-            "gateway": block.gateway,
-            "mode": block.mode,
+            "static_address": net.static_address if net else None,
+            "subnet": str(net.network) if net else None,
+            "camera": str(net.camera) if net else None,
+            # No gateway and no DNS: the default route and name resolution stay at home.
+            "gateway": None,
             "ipv4": cam.effective_ipv4,
         }
     )
 
 
 async def camera_overlap(request: web.Request) -> web.Response:
+    """Check the camera's network against the home network now.
+
+    An older integration sends ``known_device_ips`` and ``probe``: nothing is probed
+    any more (only networks are compared), so the body is read and ignored.
+    """
     d, cam = _camera(request)
-    body = await _json(request)
-    known = body.get("known_device_ips")
-    if known is not None and not isinstance(known, list):
-        return _error(400, "known_device_ips must be a list")
-    report = await d.run_overlap_check(
-        cam.id,
-        known_device_ips=[str(x) for x in known] if known is not None else None,
-        probe=bool(body.get("probe", True)),
-    )
+    await _json(request)
+    report = await d.run_overlap_check(cam.id)
     return web.json_response(report.as_dict())
 
 
@@ -324,7 +333,7 @@ async def camera_overlap_get(request: web.Request) -> web.Response:
     d, cam = _camera(request)
     report = d.overlap.get(cam.id)
     if report is None:
-        report = await d.run_overlap_check(cam.id, probe=False)
+        report = await d.run_overlap_check(cam.id)
     return web.json_response(report.as_dict())
 
 
@@ -717,25 +726,23 @@ async def wizard_probe(request: web.Request) -> web.Response:
 
 
 async def wizard_block(request: web.Request) -> web.Response:
+    """Preview a camera's network in the wizard: Home Assistant's address and the check."""
     d = _daemon(request)
     body = await _json(request)
-    ip = str(body.get("camera_ip") or "")
-    from .netblock import compute_block
-
-    block = compute_block(ip)
-    homes = d.network.home_networks({c.interface for c in d.options.cameras if c.interface})
-    return web.json_response(
-        {
-            "camera": str(block.camera),
-            "block": str(block.network),
-            "first": str(block.first),
-            "last": str(block.last),
-            "home_address": str(block.host),
-            "static_address": block.static_address,
-            "home_networks": [str(n) for n in homes],
-            "overlaps_home_network": any(block.network.overlaps(n) for n in homes),
-        }
-    )
+    text = {k: str(body.get(k) or "").strip() or None for k in ("camera_ip", "subnet", "static_address", "interface", "ssid", "id")}  # fmt: skip
+    if not text["camera_ip"]:
+        raise ConfigError("the camera's address is missing")
+    try:
+        # The camera as the wizard has it so far: its adapter, when already joined to
+        # its SSID by hand, is the camera's network, not a home network.
+        cam = CameraOptions.model_validate(
+            {"id": text["id"] or "wizard_preview", "connection": "hotspot",
+             "interface": text["interface"], "ssid": text["ssid"], "host": text["camera_ip"],
+             "subnet": text["subnet"], "static_address": text["static_address"]}
+        )  # fmt: skip
+    except ValueError as err:
+        return _error(400, _invalid(err))
+    return web.json_response(d.overlap_report(cam, text["camera_ip"]).as_dict())
 
 
 async def wizard_storage_test(request: web.Request) -> web.Response:
@@ -809,7 +816,8 @@ async def camera_join_result(request: web.Request) -> web.Response:
     if state not in JOIN_STATES:
         return _error(400, f"state must be one of {list(JOIN_STATES)}")
     reason = body.get("reason")
-    d.set_join_result(cam.id, str(state), str(reason)[:200] if reason else None)
+    # Long enough for an overlap explanation, which names every clashing network.
+    d.set_join_result(cam.id, str(state), str(reason)[:2000] if reason else None)
     return web.json_response({"ok": True})
 
 
@@ -824,30 +832,28 @@ async def wizard_save_camera(request: web.Request) -> web.Response:
         cam = CameraOptions.model_validate(body)
     except ValueError as err:
         return _error(400, _invalid(err))
+    problem = network_problem(cam) if cam.connection == "hotspot" else None
+    if problem:  # no IP, a host name, or a subnet and addresses that do not fit together
+        return _error(400, problem[0].upper() + problem[1:])
     if cam.host:
         await _camera_host(d, cam.host)
     entry = {k: v for k, v in cam.model_dump().items() if v is not None}
-    if (
-        existing is not None
-        and existing.effective_addressing != cam.effective_addressing
-        and cam.static_address == existing.static_address
-    ):
-        # The address was picked for the old shape: let the new one pick its own.
-        entry.pop("static_address", None)
-    if (
-        cam.connection == "hotspot"
-        and not entry.get("static_address")
-        and cam.ipv4 != "auto"
-        and cam.effective_addressing == "block"
-    ):
-        ip = d.camera_ip(cam)
-        if ip:
-            from .netblock import compute_block
-
-            entry["static_address"] = compute_block(ip).static_address
 
     def mutate(raw: dict[str, Any]) -> None:
         cams = raw.setdefault("cameras", [])
+        if cam.connection == "hotspot":
+            # Only a camera on a network of its own is supported: refuse one that overlaps
+            # a network Home Assistant is on, and say which, before anything is saved.
+            # Checked here, under the options lock, against the cameras as written now:
+            # two saves at once must not both pass. ConfigError answers 400.
+            saved = []
+            for item in cams:
+                if isinstance(item, dict) and item.get("id") != cam.id:
+                    with contextlib.suppress(ValueError):  # a broken entry is reported apart
+                        saved.append(CameraOptions.model_validate(item))
+            report = d.overlap_report(cam, cam.camera_ip, saved)
+            if report.blocked:
+                raise ConfigError(report.message())
         for i, existing in enumerate(cams):
             if existing.get("id") == cam.id:
                 cams[i] = entry

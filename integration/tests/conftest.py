@@ -135,16 +135,18 @@ class FakeApi:
             "interface": "wlan0",
             "ssid": "CAMWIFI",
             "password": "secretpw",
-            "static_address": "192.168.1.253/30",
-            "block": "192.168.1.252/30",
-            "camera": "192.168.1.254",
+            "static_address": "192.168.200.254/24",
+            "subnet": "192.168.200.0/24",
+            "camera": "192.168.200.1",
+            "gateway": None,
             "ipv4": "static",
         }
         self.overlap: dict[str, Any] = {
-            "result": "overlap_block_free",
+            "result": "no_overlap",
             "blocked": False,
             "conflicts": [],
-            "block": "192.168.1.252/30",
+            "subnet": "192.168.200.0/24",
+            "message": "The camera's network 192.168.200.0/24 is clear of your home network.",
         }
         self.days = ["2026-11-22", "2026-11-21"]
         self.queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
@@ -209,10 +211,8 @@ class FakeApi:
     async def async_patch_camera(self, camera: str, **changes: Any) -> None:
         self._rec("patch_camera", camera, **changes)
 
-    async def async_overlap(
-        self, camera: str, known_device_ips: list[str], probe: bool = True
-    ) -> dict[str, Any]:
-        self._rec("overlap", camera, known_device_ips, probe)
+    async def async_overlap(self, camera: str) -> dict[str, Any]:
+        self._rec("overlap", camera)
         return dict(self.overlap)
 
     async def async_hint(self, camera: str | None = None) -> None:

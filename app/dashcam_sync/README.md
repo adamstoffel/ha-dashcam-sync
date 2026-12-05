@@ -9,4 +9,4 @@ Pull the clips off a Wi-Fi dashcam into Home Assistant whenever the car is in ra
 
 Install the companion **Dashcam Sync integration** to get devices, entities, a live camera and a clip library in Home Assistant.
 
-Read the *Documentation* tab for requirements, every option and the guide to overlapping camera addresses.
+Read the *Documentation* tab for requirements, every option and the guide to the camera's network (which must not overlap your home network).

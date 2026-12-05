@@ -29,6 +29,46 @@ def test_versions_agree_with_the_current_tag() -> None:
     assert versions.check(f"v{current}") == []
 
 
+def test_the_app_store_version_lags_but_never_leads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """config.yaml moves only when a release has published its images."""
+    release = next(iter(set(versions.collect().values())))
+    config = tmp_path / "config.yaml"
+    config.write_text('name: x\nversion: "2026.1.0"\nslug: y\n')
+    monkeypatch.setattr(versions, "CONFIG", config)
+    assert versions.check(None) == []  # behind the release version: fine
+    assert versions.check(f"v{release}") == []  # and at release time too
+    assert versions.set_store(release) is True
+    assert 'version: "' + release + '"' in config.read_text() and "slug: y" in config.read_text()
+    assert versions.set_store(release) is False  # already offered
+    assert versions.set_store("2026.1.0") is False  # never moves back
+    config.write_text('version: "2099.1.0"\n')
+    assert any("ahead of the release version" in p for p in versions.check(None))
+
+
+def test_the_store_job_never_offers_a_version_the_checkout_does_not_carry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The store job starts from the newest main, which may have moved back (the version
+    bump reverted) since the release's gates ran: it stops instead of pushing a
+    config.yaml ahead of main's release version."""
+    release = next(iter(set(versions.collect().values())))
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "2026.1.0"\n')
+    monkeypatch.setattr(versions, "CONFIG", config)
+    with pytest.raises(ValueError, match=f"ahead of the release version {release}"):
+        versions.set_store("2099.1.0")
+    assert config.read_text() == 'version: "2026.1.0"\n'
+    assert versions.main(["--set-store", "v2099.1.0"]) == 1
+    assert "ERROR" in capsys.readouterr().out
+    assert config.read_text() == 'version: "2026.1.0"\n'
+    assert versions.main(["--set-store", f"v{release}"]) == 0  # lagging is fine
+    assert f'version: "{release}"' in config.read_text()
+
+
+def test_a_beta_sorts_before_its_release() -> None:
+    assert versions.order("2026.11.0b2") < versions.order("2026.11.0") < versions.order("2026.11.1b1")
+
+
 def test_versions_reject_a_mismatched_tag() -> None:
     problems = versions.check("v1999.1.0")
     assert problems and all("tag is 1999.1.0" in p for p in problems)
@@ -124,6 +164,67 @@ def test_the_endpoints_listed_are_the_ones_the_app_calls() -> None:
 def test_ci_runs_on_main_and_pull_requests() -> None:
     ci = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
     assert "push:\n    branches: [main]" in ci and "pull_request:" in ci
+
+
+def test_releases_only_run_by_hand() -> None:
+    """Nothing releases on a push, a tag or a merge: only Run workflow, on main."""
+    wf = SCRIPTS.parent / ".github/workflows"
+    assert not (wf / "auto-release.yml").exists()
+    release = (wf / "release.yml").read_text()
+    triggers = release[release.index("\non:\n") : release.index("\nconcurrency:")]
+    assert "workflow_dispatch:" in triggers
+    for other in ("push:", "tags:", "workflow_call:", "schedule:", "pull_request"):
+        assert other not in triggers, other
+    for name in (p.name for p in wf.glob("*.yml")):
+        if name != "release.yml":
+            assert "workflows/release.yml" not in (wf / name).read_text(), name
+    assert "if: github.ref != 'refs/heads/main'" in release  # a run on a branch stops
+    assert "group: release\n  cancel-in-progress: false" in release
+    assert "is already released" in release and "already points at another commit" in release
+    assert '*"HTTP 404"*) ;;' in release  # only "no such release" goes on; other failures stop
+    assert 'check_versions.py "$TAG"' in release and 'check_hardware_gate.py "$TAG"' in release
+    assert "WANTED: ${{ inputs.version }}" in release  # the input reaches the shell as data
+    assert "${{ inputs." not in release.replace("WANTED: ${{ inputs.version }}", "")
+    assert "github.ref_name" not in release
+    assert "TAG: ${{ needs.gates.outputs.tag }}" in release
+    assert "tag_name: ${{ env.TAG }}" in release  # the release creates the tag last
+    # A release's CI is never cancelled by a later push to main.
+    ci = (wf / "ci.yml").read_text()
+    assert "with:\n      release: true" in release
+    assert "cancel-in-progress: ${{ !inputs.release }}" in ci
+    # The app store sees the new version only after the images and the release exist.
+    assert "needs: [gates, github-release]" in release and "--set-store" in release
+    assert "secrets.RELEASE_DEPLOY_KEY" in release and "git push origin HEAD:main" in release
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [("", "v2026.12.0b1"), ("2026.12.0b1", "v2026.12.0b1"), ("v2026.12.0b1", "v2026.12.0b1")],
+)
+def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str) -> None:
+    """The gate's shell, run as the workflow runs it."""
+    import subprocess
+
+    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
+    step = release[release.index("      - id: tag") :]
+    script = step[step.index("        run: |\n") + len("        run: |\n") : step.index("      - run: python")]
+    script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+    script = script.replace(
+        "$(python -c 'import json;print(json.load(open(\"custom_components/dashcam_sync/manifest.json\"))[\"version\"])')",
+        "2026.12.0b1",
+    )
+    out = subprocess.run(
+        ["bash", "-c", script],
+        env={"WANTED": typed, "GITHUB_OUTPUT": "/dev/stdout", "GITHUB_ENV": "/dev/null", "PATH": "/usr/bin:/bin"},
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert f"tag={expected}" in out.splitlines()
+    bad = subprocess.run(
+        ["bash", "-c", script],
+        env={"WANTED": "2026.12.0b1\nOTHER=1", "GITHUB_OUTPUT": "/dev/null", "GITHUB_ENV": "/dev/null", "PATH": "/usr/bin:/bin"},
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert bad.returncode == 1 and "is not a version" in bad.stdout
 
 
 def _fake_ha(tmp_path: Path) -> Path:

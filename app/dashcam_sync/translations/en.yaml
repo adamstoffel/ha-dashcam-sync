@@ -35,24 +35,25 @@ configuration:
       ipv4:
         name: IPv4 method
         description: >-
-          static (default): Home Assistant takes a fixed address next to the camera, checked against
-          your home network. auto skips the check, for an interface you set up yourself with DHCP.
-      addressing:
-        name: Address shape
+          static (default): Home Assistant takes a fixed address on the camera's network, with no
+          gateway and no DNS. auto is for an interface you set up yourself.
+      subnet:
+        name: Camera subnet
         description: >-
-          auto (default) uses a small block of four addresses around the camera and, when an address
-          in it is taken on your home network, point-to-point instead. block always uses the small
-          block. point_to_point claims only two addresses (Home Assistant's /32 and the camera's,
-          reached through a direct route).
+          The camera's own Wi-Fi network, for example 192.168.200.0/24. Leave empty to use the /24
+          around the camera's address. It must not overlap any network Home Assistant is on: a
+          camera whose network does is paused, and the app says which networks clash.
       static_address:
         name: Home Assistant address on the camera network
         description: >-
-          Leave empty to let the app pick. With a prefix length, for example 192.168.1.253/30 for a
-          block or 192.168.1.250/32 for point-to-point. In auto, the app fills this in and changes
-          it only when the address it picked becomes taken.
+          An address inside the camera subnet, for example 192.168.200.254. Leave empty to use the
+          highest free address in the subnet.
       host:
         name: Camera address
-        description: Camera IP or hostname. Leave empty to detect it.
+        description: >-
+          The camera's IP: for a hotspot camera its address on its own Wi-Fi, for example
+          192.168.200.1 (required: it sets the camera's network); for a LAN camera, leave empty to
+          detect it.
       driver:
         name: Driver
         description: Force a driver, or leave on auto to detect the camera family.

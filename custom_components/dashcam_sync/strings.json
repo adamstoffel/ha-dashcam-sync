@@ -51,7 +51,8 @@
       "unknown": "Unexpected error.",
       "reauth_successful": "The token was updated.",
       "reconfigure_successful": "The connection was updated.",
-      "unique_id_mismatch": "That is a different Dashcam Sync app."
+      "unique_id_mismatch": "That is a different Dashcam Sync app.",
+      "discovery_outdated": "This discovery is out of date: the Dashcam Sync app was restarted or reinstalled since. Restart the app and use the new card."
     }
   },
   "options": {
@@ -83,23 +84,25 @@
       },
       "wifi_apply": {
         "title": "Join {camera}'s Wi-Fi",
-        "description": "This writes a Wi-Fi profile for **{ssid}** on **{interface}** with the static address **{address}/{prefix}** (block {block}), gateway **{gateway}** and no DNS servers, so only those addresses are routed to the car. Your internet and name resolution stay on Ethernet. Press submit to apply it."
+        "description": "This writes a Wi-Fi profile for **{ssid}** on **{interface}** with the static address **{address}/{prefix}** on the camera's network {subnet}, no gateway and no DNS servers. Your internet and name resolution stay on Ethernet. Press submit to apply it."
       },
       "wifi_manual": {
         "title": "Set the Wi-Fi up by hand",
-        "description": "Home Assistant cannot change the Wi-Fi profile from here. Open [Settings > System > Network]({network_url}), choose **{interface}** and enter:\n\n- Mode: infrastructure, Wi-Fi name **{ssid}**, WPA password: the camera Wi-Fi password entered when the camera was added\n- IPv4: static, address **{address}**, prefix **{prefix}**, gateway: **{gateway}**, DNS empty\n- IPv6: disabled\n\nPress submit when you are done."
+        "description": "Home Assistant cannot change the Wi-Fi profile from here. Open [Settings > System > Network]({network_url}), choose **{interface}** and enter:\n\n- Mode: infrastructure, Wi-Fi name **{ssid}**, WPA password: the camera Wi-Fi password entered when the camera was added\n- IPv4: static, address **{address}**, prefix **{prefix}**, gateway empty, DNS empty\n- IPv6: disabled\n\nPress submit when you are done."
       }
     },
     "error": {
-      "overlap_device_in_block": "A device Home Assistant knows has an address inside the camera's block ({block}): {conflicts}. Move it, then try again.",
-      "overlap_address_in_use": "Something on your home network answers inside the camera's block ({block}): {conflicts}. Free those addresses, then try again.",
-      "overlap_camera_collides": "Something on your home network has exactly the dashcam's address ({conflicts}). See the app's documentation, then try again.",
       "no_adapter": "Home Assistant has no wireless interface named {interface}. Check the adapter and the interface name in the app.",
-      "overlap_blocked": "The camera's address block ({block}) is not safe to use right now. Check the app's address check, then try again."
+      "subnet_overlap": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own: change the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings), then set the camera's IP and subnet in the Dashcam Sync panel to match.",
+      "wrong_password": "Home Assistant sees **{ssid}**, but the camera refused it. Usually the signal at Home Assistant's Wi-Fi adapter is weak (park closer), another device is connected to the camera, or the password is wrong. Submit to try again.",
+      "not_in_range": "Home Assistant cannot see **{ssid}**. Is the camera on and in range? Submit to try again.",
+      "not_connected": "The Wi-Fi on **{interface}** did not come up. Submit to try again.",
+      "network_unknown": "The app does not know Home Assistant's networks yet, so the camera's network {subnet} cannot be checked. Try again in a minute."
     },
     "abort": {
       "no_hotspot_cameras": "No hotspot camera is set up in the app yet.",
-      "app_unavailable": "The Dashcam Sync app did not answer. Is it running?"
+      "app_unavailable": "The Dashcam Sync app did not answer. Is it running?",
+      "app_outdated": "The Dashcam Sync app is an older release that sends a Wi-Fi profile this integration cannot apply safely. Update the app, then join the camera again."
     }
   },
   "entity": {
@@ -277,16 +280,16 @@
       "description": "The camera entry failed validation and was disabled: {reasons}. Fix it in the app's configuration."
     },
     "subnet_overlap": {
-      "title": "Camera {camera} paused: address overlap",
+      "title": "Camera {camera} paused: its network overlaps yours",
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Re-check the address block",
-            "description": "While connected, Home Assistant would send traffic for {block} to the car. The check found a conflict: {result} ({conflicts}). The camera stays paused until the check passes.\n\nThe block {block} for {camera} overlaps something on your network ({conflicts}). Fix it as described in the app's documentation, then press submit to check again."
+            "title": "Check the camera's network again",
+            "description": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own, so {camera} stays paused, and Home Assistant leaves its Wi-Fi while the overlap lasts.\n\nChange the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings) to one Home Assistant and your other cameras do not use, for example 192.168.200.0/24. Then set the camera's IP and subnet in the Dashcam Sync panel to match, and press submit to check again."
           }
         },
         "error": {
-          "still_blocked": "The block is still in conflict.",
+          "still_blocked": "The camera's network still overlaps a network Home Assistant is on.",
           "app_unavailable": "The Dashcam Sync app did not answer."
         }
       }

@@ -17,7 +17,7 @@ You need two My Home Assistant links: one to add the app repository, one to inst
 
    <img src="images/cameras-wizard.png" alt="The Add camera wizard after detecting a camera" width="640">
 
-6. **Connect.** For a hotspot camera, Home Assistant joins the camera's Wi-Fi on that interface. The wizard checks your home network first and only claims addresses that are free: a small block of four around the camera, or two (point-to-point) if one of those is taken. If Home Assistant cannot change the Wi-Fi itself, the wizard shows the exact values to type under **Settings › System › Network**.
+6. **Connect.** For a hotspot camera, Home Assistant joins the camera's Wi-Fi on that interface. The wizard checks first that the camera's network is its own: if it overlaps a network Home Assistant is on, the wizard says which and does not save the camera until the camera's network (in its own app) and its IP here are changed. If Home Assistant cannot change the Wi-Fi itself, the wizard shows the exact values to type under **Settings › System › Network**.
 7. **Drive.** When the car comes in range the app connects, syncs event clips first, and puts the camera back into recording. The clips appear under **Media › Dashcam Sync**.
 
 ### Wi-Fi adapter guidance

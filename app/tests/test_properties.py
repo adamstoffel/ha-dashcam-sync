@@ -19,7 +19,7 @@ from dashcam_sync.drivers.viidure import ViidureDriver, _extract_files
 from dashcam_sync.engine import build_queue
 from dashcam_sync.errors import ConfigError, ProtocolError
 from dashcam_sync.models import CHANNEL_ORDER, Channel, Kind, Recording, safe_extension
-from dashcam_sync.netblock import compute_block
+from dashcam_sync.netblock import camera_network, check_overlap
 from dashcam_sync.options import invalid_camera_entries, parse_options, validate_cameras
 from dashcam_sync.profile import redact
 from dashcam_sync.retention import Rules, plan_purge
@@ -51,39 +51,42 @@ recordings = st.builds(
 
 
 @FAST
-@given(ipv4)
-def test_block_holds_the_camera_and_a_distinct_usable_host(camera: ipaddress.IPv4Address) -> None:
+@given(ipv4, st.integers(8, 30))
+def test_home_assistant_gets_a_usable_address_of_its_own_on_the_camera_network(
+    camera: ipaddress.IPv4Address, prefix: int
+) -> None:
+    subnet = ipaddress.IPv4Network((int(camera) & (~0 << (32 - prefix)), prefix))
     try:
-        block = compute_block(str(camera))
+        net = camera_network(str(camera), str(subnet))
     except ConfigError:
-        # Only addresses that are a network or broadcast address at every size.
-        for prefix in range(8, 31):
-            net = ipaddress.IPv4Network((int(camera) & (~0 << (32 - prefix)), prefix))
-            assert camera in (net.network_address, net.broadcast_address)
+        # Only a camera on the network or broadcast address of its subnet is refused.
+        assert camera in (subnet.network_address, subnet.broadcast_address)
         return
-    net = block.network
-    assert 8 <= net.prefixlen <= 30
-    assert camera in net and block.host in net
-    assert camera not in (net.network_address, net.broadcast_address)
-    assert block.host not in (net.network_address, net.broadcast_address)
-    assert block.host != camera
-    assert block.static_address == f"{block.host}/{net.prefixlen}"
-    if net.prefixlen == 30:  # the common case stays the smallest block
-        assert net.num_addresses == 4
+    assert net.network == subnet and net.camera == camera
+    assert net.host in subnet and net.host != camera
+    assert net.host not in (subnet.network_address, subnet.broadcast_address)
+    assert net.static_address == f"{net.host}/{prefix}"
 
 
 @FAST
-@given(ipv4)
-def test_block_is_the_smallest_one_where_the_camera_is_usable(
-    camera: ipaddress.IPv4Address,
+@given(ipv4, st.integers(8, 30), st.lists(st.tuples(ipv4, st.integers(8, 32)), max_size=4))
+def test_a_camera_network_is_refused_exactly_when_it_overlaps_a_home_network(
+    camera: ipaddress.IPv4Address, prefix: int, homes: list[tuple[ipaddress.IPv4Address, int]]
 ) -> None:
+    subnet = ipaddress.IPv4Network((int(camera) & (~0 << (32 - prefix)), prefix))
     try:
-        block = compute_block(str(camera))
+        net = camera_network(str(camera), str(subnet))
     except ConfigError:
         return
-    for prefix in range(block.network.prefixlen + 1, 31):
-        smaller = ipaddress.IPv4Network((int(camera) & (~0 << (32 - prefix)), prefix))
-        assert camera in (smaller.network_address, smaller.broadcast_address)  # not usable there
+    home_nets = [
+        ipaddress.IPv4Network((int(a) & (~0 << (32 - p)) if p else 0, p)) for a, p in homes
+    ]
+    report = check_overlap(net, home_nets)
+    clash = any(subnet.overlaps(h) for h in home_nets) or any(
+        subnet.overlaps(ipaddress.IPv4Network(n)) for n in ("172.30.32.0/23", "172.30.232.0/23")
+    )
+    assert report.blocked is clash
+    assert bool(report.conflicts) is clash
 
 
 # ----------------------------------------------------------------------- queue

@@ -30,7 +30,7 @@
 
 - **Clips in Home Assistant, automatically.** The app finds the camera when the car arrives, pulls event clips first, then parking and the most recent normal clips, and stores them under `/media`, on your NAS, or both.
 - **Safe on the road.** The camera is put back into recording after every session, error, crash or power loss. Interrupted downloads resume without being fetched twice; every file is size-checked and hashed.
-- **Safe on your network.** Many cameras use 192.168.1.x or 192.168.0.x, which your home network probably uses too. Home Assistant claims only a block of four addresses around the camera, or just two (point-to-point) when one of those is taken, and a pre-flight check refuses to connect if anything would collide.
+- **Safe on your network.** Home Assistant joins a hotspot camera's network with no gateway and no DNS, so your internet stays on Ethernet. The camera's network must be its own: a camera whose network overlaps one Home Assistant is on (many cameras use 192.168.1.x or 192.168.0.x, like many homes) is refused with a message naming the clash, never connected.
 - **The Home Assistant way.** A config flow with Supervisor discovery, a device per camera, translated entities, an event entity for every new clip, a live camera, a media-browser library, actions, diagnostics, repair issues with fix flows and a notification blueprint.
 - **Community drivers.** Novatek, Viidure and plain-HTTP cameras today; a documented driver framework, a one-click device-profile capture and fixture replay in CI for everything else.
 - **Private by design.** Local only, no telemetry, an app security rating of 8 (no host network, no extra capabilities, default API role, ingress, custom AppArmor).
@@ -90,7 +90,7 @@ flowchart LR
 Key design points (all from the build plan):
 
 - **The app asks for almost nothing**: no host network, no extra capabilities, the default API role, ingress for its UI and a custom AppArmor profile, for a security rating of 8. Core, not the app, changes the Wi-Fi adapter.
-- **Small-block addressing**: many cameras live on 192.168.1.x or 192.168.0.x, which home networks also use. Home Assistant claims only the smallest block that holds itself and the camera (normally a /30), with no gateway and no DNS, so only four addresses are routed to the car. When an address in that block is taken at home, it falls back to **point-to-point**: one free /32 next to the camera plus a direct route to it, so only two addresses are claimed. A pre-flight check blocks the camera with a repair issue instead of connecting and hoping.
+- **A camera network of its own**: Home Assistant takes a static address on the camera's network (by default the top of the camera's /24; both the subnet and the address can be set), with no gateway and no DNS. That is only safe when the camera's network overlaps nothing Home Assistant is on, so a camera that clashes with the home network or Home Assistant's internal networks is refused in the wizard, or paused with a repair issue, and the message names the networks that clash. Many cameras let you change their network in their own app.
 - **The camera is always put back into recording**: `restore()` runs from a `finally`, and a flag on disk makes the next contact restore first, even after a crash or power loss.
 - **Resumable and verified**: `.part` files with offsets checkpointed every 4 MB, HTTP Range resume (and a restart when a camera ignores Range), size and `Content-Length` checks, SHA-256, atomic moves.
 - **Hostile input**: camera responses are capped, XML goes through defusedxml, camera paths are never used as file names, ffmpeg is sandboxed with limits.
@@ -116,7 +116,7 @@ Every claim below is enforced in CI on every push.
 
 | Layer | What it proves | Size |
 | --- | --- | --- |
-| App unit and component tests | Queue order, retention maths, path sanitising, address-block logic, storage health, catalogue, engine state machine | 335 tests, 90 %+ coverage, `ruff`, `mypy --strict` |
+| App unit and component tests | Queue order, retention maths, path sanitising, camera-network checks, storage health, catalogue, engine state machine | 335 tests, 90 %+ coverage, `ruff`, `mypy --strict` |
 | Fault injection | A fake camera that drops connections, stalls, lies about lengths, ignores Range, refuses playback or fails to restore: resume, verify and restore always happen, including when the app is cancelled mid-download | part of the above |
 | Property-based fuzzing | Hypothesis tests on the address maths, queue ordering, retention, redaction, local path building and every parser of camera-supplied data (XML, JSON, HTML, mount tables, options) | 13 properties (`DASHCAM_FUZZ=1` runs 3000 examples each nightly) |
 | Driver replay | Every recorded device profile is replayed against every driver: each claims its own family and no other | 4 fixtures |
@@ -165,7 +165,7 @@ python scripts/dev.py        # fake camera + daemon: panel on :8099, API on :810
 
 **Verified on real hardware** (one camera, one install):
 
-- An SGK GK720X dashcam (Viidure `/app` API, firmware `V7_X83_260126`) on Home Assistant OS 18.4 with Home Assistant 2026.11.3, x86-64, built-in Wi-Fi: the Wi-Fi join through the Supervisor (point-to-point addressing, because the camera's range sits inside the home network and an address next to the camera was taken), detection, listing, downloads verified against the camera's own headers, remux, thumbnails and playback in the panel. Default route and DNS stayed on Ethernet throughout.
+- An SGK GK720X dashcam (Viidure `/app` API, firmware `V7_X83_260126`) on Home Assistant OS 18.4 with Home Assistant 2026.11.3, x86-64, built-in Wi-Fi: the Wi-Fi join through the Supervisor (in 2026.11.0b1, which still allowed a camera network inside the home network's range; the 2026.12 rule that the camera's network must be its own has not been through the hardware gate yet), detection, listing, downloads verified against the camera's own headers, remux, thumbnails and playback in the panel. Default route and DNS stayed on Ethernet throughout.
 - The app container reaches the camera on the host's Wi-Fi adapter without `host_network`, Core's Supervisor client works from the custom integration, and the app runs under its AppArmor profile.
 
 **Verified (automated, in CI):**

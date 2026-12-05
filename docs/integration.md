@@ -82,11 +82,11 @@ The integration is `local_push`. The app pushes every change over a WebSocket (`
 **Configure** offers:
 
 - **Arrival hint and live view**: pick any entity (a car's device tracker, a garage door) as an arrival hint; when it changes to home or open, the app probes every 3 s for 5 minutes instead of every 15 s. Toggle the live camera entity.
-- **Connect a camera's Wi-Fi**: Home Assistant joins the camera's hotspot through the Supervisor, with a small static address block, no gateway and no DNS. The flow runs the overlap check first and never connects when it fails. If Home Assistant cannot change the profile, it shows the exact values to type under **Settings › System › Network**.
+- **Connect a camera's Wi-Fi**: Home Assistant joins the camera's hotspot through the Supervisor, with a static address on the camera's network, no gateway and no DNS. The flow checks first that the camera's network overlaps no network Home Assistant is on, and never connects when it does. If Home Assistant cannot change the profile, it shows the exact values to type under **Settings › System › Network**.
 
 ## Repairs
 
-No Wi-Fi adapter; address-block overlap (with a re-check fix); camera possibly left in playback mode (fix: restore); default route moved (fix: disconnect the Wi-Fi); network storage offline for over an hour; storage below the minimum free space (fix: purge); unsupported camera; app and integration API mismatch; Home Assistant announcing itself on the Wi-Fi adapter.
+No Wi-Fi adapter; a camera network that overlaps the home network (with a re-check fix); camera possibly left in playback mode (fix: restore); default route moved (fix: disconnect the Wi-Fi); network storage offline for over an hour; storage below the minimum free space (fix: purge); unsupported camera; app and integration API mismatch; Home Assistant announcing itself on the Wi-Fi adapter.
 
 ## Known limitations
 

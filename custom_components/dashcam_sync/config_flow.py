@@ -35,10 +35,12 @@ from .const import (
 )
 from .coordinator import DashcamSyncConfigEntry
 from .wifi import (
+    UnsupportedProfile,
+    WifiLinkFailed,
     WifiUnavailable,
     async_apply_profile,
     async_list_wifi_interfaces,
-    known_device_ips,
+    async_why_not_joined,
     profile_from_api,
 )
 
@@ -85,13 +87,6 @@ async def _validate(
     return info, None
 
 
-KNOWN_OVERLAP_ERRORS = {"device_in_block", "address_in_use", "camera_collides"}
-
-
-def _overlap_error(result: Any) -> str:
-    return f"overlap_{result}" if result in KNOWN_OVERLAP_ERRORS else "overlap_blocked"
-
-
 class DashcamSyncConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up the integration for the Dashcam Sync app."""
 
@@ -116,6 +111,11 @@ class DashcamSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: host, CONF_PORT: port, CONF_TOKEN: token}
         )
+        # A reinstalled app is a new instance with a new token: the card it showed before
+        # would set up an entry that can never connect, so the newest announcement wins.
+        # A plain dict at runtime; the key marks which app this card is for.
+        self.context["app_slug"] = discovery_info.slug  # type: ignore[typeddict-unknown-key]
+        self._abort_superseded_discoveries(discovery_info.slug)
         self._discovered = {
             CONF_HOST: host,
             CONF_PORT: port,
@@ -125,10 +125,32 @@ class DashcamSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         self.context["title_placeholders"] = {"name": discovery_info.name}
         return await self.async_step_hassio_confirm()
 
+    @callback
+    def _abort_superseded_discoveries(self, slug: str) -> None:
+        """Close the cards an earlier install of the same app left behind."""
+        manager = self.hass.config_entries.flow
+        for flow in manager.async_progress_by_handler(DOMAIN, include_uninitialized=True):
+            context = flow.get("context") or {}
+            if flow["flow_id"] != self.flow_id and context.get("app_slug") == slug:
+                manager.async_abort(flow["flow_id"])
+
     async def async_step_hassio_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
+            # The card may be old: the app restarted or was reinstalled since, and that
+            # token is gone. Check again rather than create an entry that cannot connect.
+            d = self._discovered
+            info, error = await _validate(self, d[CONF_HOST], d[CONF_PORT], d[CONF_TOKEN])
+            # Outdated only when the app says so: the token was rejected, or another
+            # instance answers. Any other failure keeps its own reason (the app is down,
+            # the versions differ) instead of advice that does not apply.
+            if error == "invalid_auth" or (
+                info is not None and info.get("instance") != self.unique_id
+            ):
+                return self.async_abort(reason="discovery_outdated")
+            if info is None:
+                return self.async_abort(reason=error or "unknown")
             return self.async_create_entry(title="Dashcam Sync", data=self._discovered)
         return self.async_show_form(
             step_id="hassio_confirm",
@@ -274,21 +296,27 @@ class DashcamSyncOptionsFlow(OptionsFlow):
     async def async_step_wifi_apply(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Check the address block, then write the Wi-Fi profile through the Supervisor."""
+        """Check the camera's network, then write the Wi-Fi profile through the Supervisor."""
         assert self._camera is not None
         api = self._entry.runtime_data.api
         try:
-            report = await api.async_overlap(self._camera, known_device_ips(self.hass))
+            report = await api.async_overlap(self._camera)
             profile = profile_from_api(await api.async_wifi(self._camera))
+        except UnsupportedProfile:
+            return self.async_abort(reason="app_outdated")
         except (DashcamSyncError, KeyError, ValueError):
             return self.async_abort(reason="app_unavailable")
         placeholders = {**profile.as_placeholders(), "camera": self._camera,
                         "conflicts": ", ".join(report.get("conflicts") or []) or "-"}  # fmt: skip
         if report.get("blocked"):
-            # Never connect and hope: a failed check blocks the camera.
+            # A camera network that overlaps one Home Assistant is on is not supported.
             return self.async_show_form(
                 step_id="wifi_apply",
-                errors={"base": _overlap_error(report.get("result"))},
+                errors={
+                    "base": "network_unknown"
+                    if report.get("result") == "network_unknown"
+                    else "subnet_overlap"
+                },
                 description_placeholders=placeholders,
             )
         try:
@@ -306,6 +334,13 @@ class DashcamSyncOptionsFlow(OptionsFlow):
             return self.async_show_form(step_id="wifi_apply", description_placeholders=placeholders)
         try:
             await async_apply_profile(self.hass, profile)
+        except WifiLinkFailed:
+            # The profile was taken and the link did not come up: say why, as the panel
+            # does, instead of sending a working setup to the by-hand steps.
+            _, reason = await async_why_not_joined(self.hass, profile)
+            return self.async_show_form(
+                step_id="wifi_apply", errors={"base": reason}, description_placeholders=placeholders
+            )
         except WifiUnavailable:
             self._profile = placeholders
             return await self.async_step_wifi_manual()

@@ -156,7 +156,7 @@ const sig = (pct) => {
 const ISSUES = {
   no_wifi_adapter: "No Wi-Fi adapter was found. Home Assistant OS needs a supported Wi-Fi adapter to join a dashcam hotspot.",
   camera_invalid: "A camera entry is invalid and was disabled.",
-  subnet_overlap: "The dashcam's address block overlaps something on your home network. The camera is paused.",
+  subnet_overlap: "The camera's network overlaps a network Home Assistant is on, so the camera is paused. Change the camera's network (in its app or settings) and its IP here. Run Network check for details.",
   default_route_changed: "The default route moved to the dashcam network. The Wi-Fi connection must be removed.",
   camera_playback_mode: "A camera may be stuck in playback mode. Use Restore recording.",
   unsupported_camera: "No driver recognises this camera. Capture a device profile and open an issue.",
@@ -281,32 +281,22 @@ const SCAN_REASONS = {
 const JOIN_REASONS = {
   integration_not_connected: "The Dashcam Sync integration is not connected to this app, so Home Assistant cannot be asked to join.",
   no_answer: "Home Assistant did not answer the join request. If the integration was just updated, restart Home Assistant.",
-  wrong_password: "Home Assistant sees the camera's Wi-Fi but could not connect to it. The Wi-Fi password is most likely wrong.",
+  wrong_password: "Home Assistant sees the camera's Wi-Fi, but the camera refused it three times. The usual causes: a weak signal at Home Assistant's Wi-Fi adapter (the camera drops a client whose handshake is slow, as if its password were wrong; park closer, or use a USB adapter with an antenna), another device connected to the camera (many take one at a time), or a wrong password.",
   not_in_range: "Home Assistant cannot see the camera's Wi-Fi. Is the camera on, and the car within range? Check the SSID too.",
   not_connected: "Home Assistant could not connect to the camera's Wi-Fi.",
-  device_in_block: "A device on your network uses an address in the camera's reserved block. Run Network check on the camera for details.",
-  address_in_use: "Home Assistant's address on the camera network is already used on your network. Run Network check for details.",
-  camera_collides: "Something on your network has the camera's address. See Overlapping addresses in the documentation.",
+  subnet_overlap: "The camera's network overlaps a network Home Assistant is on, so it is not joined. Run Network check on the camera for details.",
+  network_unknown: "Home Assistant's networks are not known yet, so the camera's network cannot be checked. Try again in a minute.",
 };
 const joinReason = (r) => {
   if (!r) return "";
   const key = r.split(":")[0];
   if (key === "no_adapter") return `Home Assistant has no Wi-Fi interface named ${esc(r.split(":")[1] || "")}.`;
   if (key === "app_unavailable") return "Home Assistant could not read the camera's Wi-Fi settings from the app.";
+  // "subnet_overlap: <the app's explanation>": the explanation names the networks.
+  if (["subnet_overlap", "network_unknown"].includes(key) && r.includes(":")) return esc(r.slice(r.indexOf(":") + 1).trim());
   return esc(JOIN_REASONS[key] || r);
 };
-const ADDRESSING = {
-  auto: "Automatic (recommended)",
-  block: "Small block of 4 addresses",
-  point_to_point: "Point-to-point (2 addresses)",
-};
-const OVERLAP = {
-  no_overlap: ["ok", "No overlap with your home network."],
-  overlap_block_free: ["ok", "Overlaps your home network, but the reserved addresses are free."],
-  device_in_block: ["bad", "A device on your network uses an address in the reserved block."],
-  address_in_use: ["bad", "Home Assistant's address on the camera network is in use on your network."],
-  camera_collides: ["bad", "Something on your network has the camera's address."],
-};
+
 const connLine = (o) => (o.connection === "hotspot"
   ? `Camera hotspot · ${esc(o.ssid || "?")} on ${esc(o.interface || "?")}`
   : `Local network · ${esc(o.host || "auto-detect")}`);
@@ -334,16 +324,14 @@ async function syncNow(id) { await act(() => api(`cameras/${id}/sync`, { method:
 
 async function networkCheck(id) {
   const d = openDialog("Network check", { small: true, id: "overlap-dlg" });
-  d.body.innerHTML = `<div class="muted"><span class="spinner"></span> Checking the camera's address block…</div>`;
+  d.body.innerHTML = `<div class="muted"><span class="spinner"></span> Checking the camera's network…</div>`;
   try {
     const r = await api(`cameras/${id}/overlap`, { method: "POST", body: {} });
-    const [cls, text] = OVERLAP[r.result] || ["warn", r.result];
-    d.body.innerHTML = `<p><span class="badge ${cls}">${cls === "ok" ? "OK" : "Problem"}</span> ${esc(text)}</p>
-      <dl class="kv">${r.mode === "point_to_point"
-        ? `<dt>Shape</dt><dd>Point-to-point</dd><dt>Claimed</dt><dd><code>${esc((r.claimed || []).join(", "))}</code></dd>`
-        : `<dt>Reserved block</dt><dd><code>${esc(r.block || "?")}</code></dd>`}
+    d.body.innerHTML = `<p><span class="badge ${r.blocked ? "bad" : "ok"}">${r.blocked ? "Problem" : "OK"}</span> ${esc(r.message || r.result)}</p>
+      <dl class="kv"><dt>Camera network</dt><dd><code>${esc(r.subnet || "?")}</code></dd>
+      <dt>Camera</dt><dd><code>${esc(r.camera || "?")}</code></dd>
       <dt>Home Assistant</dt><dd><code>${esc(r.static_address || "?")}</code></dd>
-      ${r.conflicts?.length ? `<dt>In use</dt><dd>${r.conflicts.map((c) => `<code>${esc(c)}</code>${r.evidence?.[c] ? ` · ${esc(r.evidence[c])}` : ""}`).join("<br>")}</dd>` : ""}</dl>
+      <dt>Home Assistant's networks</dt><dd>${(r.home_networks || []).map((n) => `<code>${esc(n)}</code>`).join(", ") || "none known"}</dd></dl>
       <div class="actions end"><button class="primary" id="o-ok">OK</button></div>`;
     $("#o-ok", d.dlg).onclick = d.close;
   } catch (e) { d.body.innerHTML = `<div class="notice card bad">${esc(e.message)}</div>`; }
@@ -412,7 +400,7 @@ async function cameraDetail(id) {
         <dt>Last event clip</dt><dd>${when(s.last_event_clip)}</dd>
         <dt>Camera</dt><dd>${esc([s.driver, s.model, s.firmware ? "fw " + s.firmware : ""].filter(Boolean).join(" · ") || "not detected yet")}</dd>
         <dt>SD card free</dt><dd>${bytes(s.sd_free_bytes)}</dd>
-        ${o.connection === "hotspot" ? `<dt>Home Assistant address</dt><dd><code>${esc(o.static_address || "–")}</code></dd>` : ""}
+        ${o.connection === "hotspot" ? `<dt>Camera network</dt><dd><code>${esc(o.subnet || "default /24")}</code></dd><dt>Home Assistant address</dt><dd><code>${esc(o.static_address || "picked by the app")}</code></dd>` : ""}
         ${s.blocked_reasons?.length ? `<dt>Paused because</dt><dd>${esc(s.blocked_reasons.join(", "))}</dd>` : ""}
       </dl></div>
       <h2>Recent syncs</h2>
@@ -438,7 +426,7 @@ async function wizard(existing) {
     id: existing?.id || "", name: existing?.name || "", connection: existing?.connection || "hotspot",
     interface: existing?.interface || "", ssid: existing?.ssid || "", password: "",
     host: existing?.host || "", driver: existing?.driver || "auto", ipv4: existing?.ipv4 || "static",
-    static_address: existing?.static_address || "", addressing: existing?.addressing || "auto", step: edit ? 2 : 1, detection: null, aps: null,
+    subnet: existing?.subnet || "", static_address: existing?.static_address || "", step: edit ? 2 : 1, detection: null, aps: null,
   };
   let poller = null;
   d.dlg.addEventListener("closed", () => { clearInterval(poller); render(); });
@@ -450,6 +438,10 @@ async function wizard(existing) {
   }
   const STEPS = ["Connection", "Details", "Name", "Connect"];
   const camIp = () => (!st.host ? "192.168.1.254" : CAMERA_IPS[st.host.split(":")[0]] ? st.host.split(":")[0] : "other");
+  const subnetHint = () => {
+    const ip = (st.host || "192.168.1.254").split(":")[0].split(".");
+    return ip.length === 4 ? `${ip.slice(0, 3).join(".")}.0/24 (the default)` : "e.g. 192.168.200.0/24";
+  };
   const slug = (n) => (n || "camera").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 32) || "camera";
   const ifaceNote = (i) => (i.in_use_by && i.in_use_by !== st.id ? `used by ${i.in_use_by}` : i.connected ? `connected${i.ssid ? " to " + i.ssid : ""}` : i.enabled ? "not connected" : "not configured · free");
   const read = () => {
@@ -460,7 +452,7 @@ async function wizard(existing) {
     const host = v("w-host"); if (host !== undefined) st.host = host;
     const name = v("w-name"); if (name !== undefined) st.name = name;
     const driver = v("w-driver"); if (driver !== undefined) st.driver = driver;
-    const addressing = v("w-addressing"); if (addressing !== undefined) st.addressing = addressing;
+    const subnet = v("w-subnet"); if (subnet !== undefined) st.subnet = subnet;
     const staticAddress = v("w-static"); if (staticAddress !== undefined) st.static_address = staticAddress;
     const pw = $("#w-pass", box); if (pw) st.password = pw.value;
     const ip = $("#w-camip", box);
@@ -473,12 +465,9 @@ async function wizard(existing) {
     const caps = Object.entries(r.capabilities || {}).filter(([, on]) => on).map(([k]) => `<span class="badge ok">${esc(k.replace(/_/g, " "))}</span>`).join(" ");
     return `<div class="card" style="margin:12px 0 0"><b>Detected a ${esc(r.driver)} camera</b> at ${esc(r.host)}${r.firmware ? ` · firmware ${esc(r.firmware)}` : ""}${r.model ? ` · ${esc(r.model)}` : ""}
       <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap">${caps}</div>
-      ${b ? `<div class="muted small" style="margin-top:8px">${b.mode === "point_to_point"
-        ? `Point-to-point · Home Assistant uses ${esc(b.static_address)}, only ${esc((b.claimed || []).join(" and "))} are routed to the car`
-        : `Reserved address block ${esc(b.block)} · Home Assistant uses ${esc(b.static_address)}`}
-        ${b.blocked ? '<span class="badge bad">conflict: run Network check</span>'
-          : b.overlaps_home_network || b.result === "overlap_block_free" ? `<span class="badge info">inside your home network's range; the claimed addresses are free</span>`
-          : '<span class="badge ok">no overlap with your home network</span>'}</div>` : ""}</div>`;
+      ${b ? `<div class="muted small" style="margin-top:8px">Camera network ${esc(b.subnet)} · Home Assistant uses ${esc(b.static_address)}
+        ${b.blocked ? '<span class="badge bad">overlaps your home network: run Network check</span>'
+          : '<span class="badge ok">clear of your home network</span>'}</div>` : ""}</div>`;
   };
   const apList = () => {
     if (!st.aps) return "";
@@ -510,12 +499,17 @@ async function wizard(existing) {
         <div class="field-row"><input id="w-ssid" name="ssid" value="${esc(st.ssid)}" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="w-scan">Scan</button></div>
         <div id="w-aps">${apList()}</div>
         <label for="w-pass">Camera Wi-Fi password</label>
-        <input id="w-pass" name="wifi-password" type="password" autocomplete="new-password" placeholder="${edit ? "leave empty to keep the current one" : ""}">
+        <div class="field-row"><input id="w-pass" name="wifi-password" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="${edit ? "leave empty to keep the current one" : ""}"><button class="text" id="w-pass-show" type="button" aria-pressed="false" aria-controls="w-pass">Show</button></div>
         <label for="w-camip">Camera IP on its hotspot</label>
         <select id="w-camip">${Object.entries(CAMERA_IPS).map(([ip, t]) => `<option value="${ip}" ${camIp() === ip ? "selected" : ""}>${ip} · ${t}</option>`).join("")}
           <option value="other" ${camIp() === "other" ? "selected" : ""}>Other…</option></select>
         <input id="w-camip-other" name="camera-ip" autocomplete="off" spellcheck="false" inputmode="url" value="${camIp() === "other" ? esc(st.host) : ""}" placeholder="e.g. 192.168.0.1" style="margin-top:8px" ${camIp() === "other" ? "" : "hidden"}>
-        <div class="hint">Shown in the camera's phone app or manual. Home Assistant's address on the camera network is picked next to it.</div>`;
+        <div class="hint">Shown in the camera's phone app or manual.</div>
+        <label for="w-subnet">Camera subnet</label>
+        <input id="w-subnet" name="camera-subnet" autocomplete="off" spellcheck="false" inputmode="url" value="${esc(st.subnet)}" placeholder="${esc(subnetHint())}">
+        <label for="w-static">Home Assistant address on the camera network</label>
+        <input id="w-static" name="static-address" autocomplete="off" spellcheck="false" inputmode="url" value="${esc(st.static_address)}" placeholder="picked by the app, at the top of the subnet">
+        <div class="hint">The camera's network must be its own: if it overlaps a network Home Assistant is on (your home network, say), the camera is not supported until its network is changed in the camera's app or settings. Leave both empty for the usual /24 around the camera.</div>`;
     } else if (step === 2) {
       body = `<label for="w-host">Camera IP or host</label>
         <div class="field-row"><input id="w-host" name="host" value="${esc(st.host)}" placeholder="192.168.2.50" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url"><button id="w-probe">Test</button></div>
@@ -525,11 +519,6 @@ async function wizard(existing) {
       body = `<label for="w-name">Name</label><input id="w-name" name="camera-name" autocomplete="off" value="${esc(st.name)}" placeholder="Family car">
         <details id="w-adv"><summary>Advanced</summary>
           <label for="w-driver">Driver</label><select id="w-driver">${Object.entries(DRIVERS).map(([k, t]) => `<option value="${k}" ${k === st.driver ? "selected" : ""}>${t}</option>`).join("")}</select>
-          ${st.connection === "hotspot" ? `
-          <label for="w-addressing">Address shape on the camera network</label><select id="w-addressing">${Object.entries(ADDRESSING).map(([k, t]) => `<option value="${k}" ${k === st.addressing ? "selected" : ""}>${t}</option>`).join("")}</select>
-          <div class="hint">Automatic uses a small block of 4 addresses around the camera, and point-to-point (only 2 addresses) when one of them is taken at home.</div>
-          <label for="w-static">Home Assistant address (CIDR)</label><input id="w-static" name="static-address" autocomplete="off" spellcheck="false" value="${esc(st.static_address)}" placeholder="picked by the app, e.g. 192.168.1.253/30 or 192.168.1.250/32">
-          <div class="hint">Leave empty to let the app pick a free one. /32 means point-to-point.</div>` : ""}
           <label for="w-id">ID</label><input id="w-id" value="${esc(edit ? st.id : slug(st.name))}" disabled>
           <div class="hint">Used in folder names and entity IDs${edit ? "; it cannot change" : ""}.</div>
         </details>`;
@@ -544,11 +533,23 @@ async function wizard(existing) {
     if ($("#w-back", box)) $("#w-back", box).onclick = () => { read(); st.step -= 1; draw(); };
     if ($("#w-next", box)) $("#w-next", box).onclick = next;
     if ($("#w-name", box)) $("#w-name", box).oninput = (e) => { if (!edit) $("#w-id", box).value = slug(e.target.value); };
-    if ($("#w-camip", box)) $("#w-camip", box).onchange = (e) => { $("#w-camip-other", box).hidden = e.target.value !== "other"; };
+    if ($("#w-camip", box)) {
+      const hint = () => { read(); $("#w-subnet", box).placeholder = subnetHint(); };
+      $("#w-camip", box).onchange = (e) => { $("#w-camip-other", box).hidden = e.target.value !== "other"; hint(); };
+      $("#w-camip-other", box).oninput = hint;
+    }
     const bindAps = () => $$("button.ap", box).forEach((b) => {
       b.onclick = () => { st.ssid = b.dataset.ssid; $("#w-ssid", box).value = st.ssid; $("#w-aps", box).innerHTML = apList(); bindAps(); $("#w-pass", box).focus(); };
     });
     bindAps();
+    // Show what was typed: a camera password is easy to get wrong on a phone keyboard.
+    if ($("#w-pass-show", box)) $("#w-pass-show", box).onclick = (e) => {
+      const input = $("#w-pass", box), shown = input.type === "password";
+      input.type = shown ? "text" : "password";
+      e.currentTarget.textContent = shown ? "Hide" : "Show";
+      e.currentTarget.setAttribute("aria-pressed", String(shown));
+      input.focus();
+    };
     if ($("#w-scan", box)) $("#w-scan", box).onclick = async () => {
       read();
       const btn = $("#w-scan", box); btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`;
@@ -583,6 +584,15 @@ async function wizard(existing) {
       if (!st.ssid) return err("Enter the camera's SSID.");
       if (!edit && !st.password) return err("Enter the camera's Wi-Fi password.");
       if (!st.host) return err("Enter the camera's IP on its hotspot.");
+      // The camera's network must be clear of every network Home Assistant is on.
+      const btn = $("#w-next", box); btn.disabled = true;
+      let b;
+      // The adapter and SSID too: an adapter already joined to this camera is its network, not home.
+      const preview = { camera_ip: st.host.split(":")[0], subnet: st.subnet, static_address: st.static_address, interface: st.interface, ssid: st.ssid, id: st.id };  // once saved (a step back), not counted as another camera
+      try { b = await api("wizard/block", { method: "POST", body: preview }); }
+      catch (e) { btn.disabled = false; return err(esc(e.message)); }
+      btn.disabled = false;
+      if (b.blocked) return err(`<b>${b.result === "network_unknown" ? "The camera's network cannot be checked yet." : "This camera's network is not supported."}</b> ${esc(b.message)}`);
     }
     if (st.step === 3) {
       if (!st.name) return err("Give the camera a name.");
@@ -592,8 +602,8 @@ async function wizard(existing) {
       if (st.host) body.host = st.host;
       // Always static: a DHCP profile from the camera would also take its gateway and DNS.
       if (st.connection === "hotspot") Object.assign(body, { interface: st.interface, ssid: st.ssid, wifi_password: st.password, ipv4: "static" });
+      if (st.connection === "hotspot" && st.subnet) body.subnet = st.subnet;
       if (st.connection === "hotspot" && st.static_address) body.static_address = st.static_address;
-      if (st.connection === "hotspot") body.addressing = st.addressing || "auto";
       const btn = $("#w-next", box); btn.disabled = true;
       try { const r = await api("wizard/camera", { method: "POST", body }); st.id = r.camera; }
       catch (e) { btn.disabled = false; return err(esc(e.message)); }
@@ -610,7 +620,7 @@ async function wizard(existing) {
         let b = null;
         // The camera is saved by now: show the address actually in use, not a preview.
         if (st.connection === "hotspot") b = await api(`cameras/${st.id}/overlap`).catch(() => null)
-          || await api("wizard/block", { method: "POST", body: { camera_ip: r.host.split(":")[0] } }).catch(() => null);
+          || await api("wizard/block", { method: "POST", body: { camera_ip: r.host.split(":")[0], subnet: st.subnet, static_address: st.static_address, interface: st.interface, ssid: st.ssid, id: st.id } }).catch(() => null);
         return summary(r, b);
       } catch (e) { return null; }
     };
@@ -625,14 +635,15 @@ async function wizard(existing) {
       const html = await detect(st.host);
       return done(html || `<div class="card notice info">Saved. The camera did not answer yet; it is picked up as soon as it is reachable.</div>`);
     }
-    const manual = (p, why) => `<div class="card notice" style="margin:12px 0 0"><b>Join the camera's Wi-Fi in Home Assistant</b>${why ? `<div class="muted">${why}</div>` : ""}
+    // The app leaves the address out, and says why, when the network check refuses the
+    // camera's network: typed in by hand, that profile would overlap a network Home Assistant is on.
+    const manual = (p, why) => p.refused ? `<div class="card notice bad" style="margin:12px 0 0"><b>Not joined: this camera's network is not supported.</b> ${esc(p.refused)}</div>`
+      : `<div class="card notice" style="margin:12px 0 0"><b>Join the camera's Wi-Fi in Home Assistant</b>${why ? `<div class="muted">${why}</div>` : ""}
       <p>Open <a href="/config/network" target="_top">Settings › System › Network</a>, choose <b>${esc(p.interface)}</b>, then:</p>
       <table class="kv">${[["Wi-Fi mode", "Infrastructure"], ["SSID", p.ssid], ["Security", "WPA-PSK, with the camera password you entered"],
-        ["IPv4", `Static · ${p.address || "?"}`], ["Gateway", p.gateway || "none"], ["DNS servers", "none"], ["IPv6", "Disabled"]]
+        ["IPv4", `Static · ${p.address || "?"}`], ["Gateway", "none"], ["DNS servers", "none"], ["IPv6", "Disabled"]]
         .map(([k, v]) => `<tr><td>${k}</td><td><code>${esc(v)}</code></td><td>${["SSID", "IPv4"].includes(k) && v ? `<button class="text copy" data-v="${esc(k === "IPv4" ? p.address || "" : v)}">Copy</button>` : ""}</td></tr>`).join("")}</table>
-      <div class="hint">${p.gateway
-        ? "Point-to-point: the camera as gateway gives Home Assistant a direct route to it. That route ranks below your wired connection, and no DNS keeps name resolution on Ethernet."
-        : "No gateway and no DNS keep your default route and name resolution on Ethernet."}</div></div>`;
+      <div class="hint">No gateway and no DNS keep your default route and name resolution on Ethernet.</div></div>`;
     const started = Date.now();
     const poll = async () => {
       let j;
@@ -649,12 +660,16 @@ async function wizard(existing) {
       else if (j.state === "requested") html = `<p class="muted"><span class="spinner"></span> Asking Home Assistant to join <b>${esc(j.profile.ssid)}</b> on ${esc(j.profile.interface)}…</p>`;
       else if (j.state === "joined") html = `<p><span class="badge ok">joined</span> Home Assistant joined <b>${esc(j.profile.ssid)}</b>.</p>${waiting}${ifState}${slow}`;
       else if (j.state === "failed") {
-        // A wrong password or a camera out of range is fixed here, not by typing the profile by hand.
+        // A wrong password or a camera out of range is fixed here, not by typing the profile by hand;
+        // a network the check refused is never offered by hand at all (it is fixed in Details).
         const fixable = ["wrong_password", "not_in_range"].includes(j.reason);
+        const refused = /^(subnet_overlap|network_unknown)\b/.test(j.reason || "");
+        const back = fixable ? (j.reason === "wrong_password" ? "Change the password" : "Check the SSID")
+          : j.reason?.startsWith("subnet_overlap") ? "Change the camera's network" : "";
         html = `<div class="card notice bad"><b>Could not join.</b> ${joinReason(j.reason)}</div>
-          <div class="actions">${fixable ? `<button id="w-back">${j.reason === "wrong_password" ? "Change the password" : "Check the SSID"}</button>` : ""}<button id="w-retry">Try again</button></div>${fixable ? "" : manual(j.profile)}`;
+          <div class="actions">${back ? `<button id="w-back">${back}</button>` : ""}<button id="w-retry">Try again</button></div>${fixable || refused ? "" : manual(j.profile)}`;
       }
-      else if (j.state === "manual") html = manual(j.profile, joinReason(j.reason)) + waiting + ifState + slow;
+      else if (j.state === "manual") html = manual(j.profile, joinReason(j.reason)) + (j.profile.refused ? "" : waiting + ifState + slow);
       if (j.camera_connected) {
         const det = await detect(st.host || j.profile.camera || "");
         return done(det || `<p><span class="badge ok">connected</span> The camera answers.</p>`);

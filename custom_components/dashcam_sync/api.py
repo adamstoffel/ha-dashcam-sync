@@ -126,7 +126,7 @@ class DashcamSyncApi:
         return _as_dict(await self._request("GET", "options"))
 
     async def async_wifi(self, camera: str) -> dict[str, Any]:
-        """Hotspot credentials and the reserved address block for a camera."""
+        """Hotspot credentials and Home Assistant's address on the camera's network."""
         return _as_dict(await self._request("GET", f"cameras/{camera}/wifi"))
 
     # ---------------------------------------------------------------- actions
@@ -140,16 +140,9 @@ class DashcamSyncApi:
     async def async_patch_camera(self, camera: str, **changes: Any) -> None:
         await self._request("PATCH", f"cameras/{camera}", json=changes)
 
-    async def async_overlap(
-        self, camera: str, known_device_ips: list[str], probe: bool = True
-    ) -> dict[str, Any]:
-        return dict(
-            await self._request(
-                "POST",
-                f"cameras/{camera}/overlap",
-                json={"known_device_ips": known_device_ips, "probe": probe},
-            )
-        )
+    async def async_overlap(self, camera: str) -> dict[str, Any]:
+        """Check the camera's network against every network Home Assistant is on."""
+        return dict(await self._request("POST", f"cameras/{camera}/overlap", json={}))
 
     async def async_join_result(self, camera: str, state: str, reason: str | None) -> None:
         await self._request(

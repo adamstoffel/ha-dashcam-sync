@@ -29,9 +29,26 @@ def test_manifest_has_what_the_catalog_requires() -> None:
     )  # hassfest order
 
 
+def _order(version: str) -> tuple[int, ...]:
+    """CalVer sort key: a beta comes before the release of the same number."""
+    m = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d+)(?:b(\d+))?", version)
+    assert m, version
+    year, month, patch, beta = m.groups()
+    return int(year), int(month), int(patch), int(beta) if beta else 1_000_000
+
+
 def test_version_matches_the_app() -> None:
-    app = yaml.safe_load((ROOT.parent / "app/dashcam_sync/config.yaml").read_text())
-    assert MANIFEST["version"] == app["version"]
+    """One release version for both; the app store's may lag behind it, never lead.
+
+    The release workflow moves ``config.yaml`` only once the images exist, so between
+    a version bump and its release the app store still offers the previous version.
+    """
+    init = (ROOT.parent / "app/dashcam_sync/src/dashcam_sync/__init__.py").read_text()
+    app_release = re.search(r'__version__\s*=\s*"([^"]+)"', init)
+    assert app_release and MANIFEST["version"] == app_release.group(1)
+    store = yaml.safe_load((ROOT.parent / "app/dashcam_sync/config.yaml").read_text())["version"]
+    assert _order(store) <= _order(MANIFEST["version"])
+    assert _order("2026.12.0b1") < _order("2026.12.0") < _order("2026.12.1")
 
 
 def test_hacs_json() -> None:

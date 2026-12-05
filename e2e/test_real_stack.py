@@ -78,8 +78,13 @@ async def test_camera_to_entities(hass: HomeAssistant, stack: Stack) -> None:
     assert hass.states.get("switch.family_car_auto_sync").state == STATE_ON
     assert float(hass.states.get("sensor.dashcam_sync_local_storage_used").state) >= 0
     assert hass.states.get("camera.family_car_live") is not None
-    event = hass.states.get("sensor.family_car_last_event_clip")
-    assert event.state.startswith("2026-11-22T")  # the RO/ clip is an event
+    # The RO/ clip is an event. Its time reaches Home Assistant in its own push, after
+    # post-processing; the last-sync state awaited above can arrive before it.
+    await wait_for(
+        hass,
+        lambda: hass.states.get("sensor.family_car_last_event_clip").state.startswith("2026-11-22T"),  # type: ignore[union-attr]
+        describe=lambda: stack_state(hass, stack),
+    )
     # The real integration tells the real app which release it is: a matched pair, so the
     # panel shows no pairing warning and Home Assistant raises no release repair.
     pairing = stack.daemon.integration_payload()
@@ -316,24 +321,28 @@ async def test_the_panel_asks_home_assistant_to_join_a_hotspot(
         patch(f"{W}.JOIN_VERIFY_POLL", 0.05),
         patch.object(stack.daemon, "set_join_result", recording),
     ):
-        # The real address check: 127.0.0.1 collides with this machine, so no join.
-        refused = await ask()
-        assert refused["state"] == "failed" and refused["reason"] == "camera_collides"
+        # The real network check: a camera network that overlaps one Home Assistant is
+        # on is refused before anything is joined, and the reason names the clash.
+        import ipaddress
+
+        home = [ipaddress.IPv4Network("127.0.0.0/8")]
+        with patch.object(stack.daemon, "home_networks", lambda cam=None, cameras=None: home):
+            refused = await ask()
+        assert refused["state"] == "failed", refused
+        assert refused["reason"].startswith(
+            "subnet_overlap: The camera's network 127.0.0.0/24 overlaps 127.0.0.0/8 (home network)"
+        )
         apply.assert_not_awaited()
 
-        # A camera whose block is free (the live address probe is stubbed: it depends
-        # on the network the tests run on) is joined, and the panel sees it.
-        from dashcam_sync.netblock import OverlapReport
-
-        async def free(camera_id: str, **_kw: object) -> OverlapReport:
-            return OverlapReport("no_overlap", stack.daemon.block_for(cam))
-
-        with patch.object(stack.daemon, "run_overlap_check", free):
+        # A camera on a network of its own is joined, and the panel sees it.
+        home = [ipaddress.IPv4Network("192.168.1.0/24")]
+        with patch.object(stack.daemon, "home_networks", lambda cam=None, cameras=None: home):
             joined = await ask()
     assert joined["state"] == "joined", joined
     assert seen[-2:] == ["connecting", "joined"]  # the panel shows the link coming up
     profile = apply.await_args.args[1]
-    assert profile.ssid == "CARDV" and profile.password == "pw" and profile.prefix == 30
+    assert profile.ssid == "CARDV" and profile.password == "pw"
+    assert (profile.address, profile.prefix, profile.subnet) == ("127.0.0.254", 24, "127.0.0.0/24")
 
 
 async def test_the_wizard_scans_through_home_assistant(hass: HomeAssistant, stack: Stack) -> None:
