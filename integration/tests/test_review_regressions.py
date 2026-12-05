@@ -154,6 +154,16 @@ async def test_any_blocked_overlap_report_gets_the_translated_error(
         )
         assert result["errors"] == {"base": "subnet_overlap"}
         assert result["description_placeholders"]["conflicts"] == "-"
+    # Not checked yet (the app has no network data): its own message, still no join.
+    fake_api.overlap = {"result": "network_unknown", "blocked": True, "conflicts": []}
+    result = await hass.config_entries.options.async_init(loaded.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "wifi"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"camera": "family_car"}
+    )
+    assert result["errors"] == {"base": "network_unknown"}
 
 
 async def test_network_storage_entities_appear_when_the_target_is_added_later(

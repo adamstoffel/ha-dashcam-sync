@@ -45,7 +45,7 @@ Push messages (`{"type": ..., "ts": ..., "rev": ...}`):
 | `POST /cameras/{id}/restore` | Force `restore()`: put the camera back into recording. |
 | `GET /cameras/{id}/wifi` | Hotspot SSID, passphrase, Home Assistant's `static_address` (with the subnet's prefix), the camera's `subnet`, the `camera` address, and `gateway` (always `null`). **Token API only.** |
 | `GET /cameras/{id}/overlap` | The last camera-network check (runs one if there is none). Hotspot cameras only. |
-| `POST /cameras/{id}/overlap` | Run the check now: does the camera's network overlap a network Home Assistant is on, or Home Assistant's internal networks? Body: `{}` (anything else is ignored). The report: `result` (`no_overlap` or `subnet_overlap`), `blocked`, `subnet`, `camera`, `home_address`, `static_address`, `home_networks`, `conflicts` and a `message` for people. |
+| `POST /cameras/{id}/overlap` | Run the check now: does the camera's network overlap a network Home Assistant is on, or Home Assistant's internal networks? Body: `{}` (anything else is ignored). The report: `result` (`no_overlap`, `subnet_overlap`, or `network_unknown` while the Supervisor has not yet given Home Assistant's networks; anything but `no_overlap` is `blocked`), `blocked`, `subnet`, `camera`, `home_address`, `static_address`, `home_networks`, `conflicts` and a `message` for people. |
 | `POST /hint` | Arrival hint: poll every 3 s for 5 minutes. Body: `{"camera": "<id>"}` or `{}` for all. |
 
 ## Clips and storage

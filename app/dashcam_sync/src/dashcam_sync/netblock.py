@@ -132,7 +132,9 @@ def parse_networks(addresses: Iterable[str]) -> list[IPv4Net]:
     return nets
 
 
-OverlapResult = Literal["no_overlap", "subnet_overlap"]
+# network_unknown: the Supervisor has not told the app Home Assistant's networks yet, so
+# nothing can be compared. Blocked like an overlap until it has (never "clear" by default).
+OverlapResult = Literal["no_overlap", "subnet_overlap", "network_unknown"]
 
 
 @dataclass(slots=True)
@@ -147,12 +149,18 @@ class OverlapReport:
 
     @property
     def blocked(self) -> bool:
-        return self.result == "subnet_overlap"
+        return self.result != "no_overlap"
 
     def message(self) -> str:
         """What to tell the user, with the networks that clash."""
         if not self.blocked:
             return f"The camera's network {self.network.network} is clear of your home network."
+        if self.result == "network_unknown":
+            return (
+                f"Home Assistant's networks are not known yet (the Supervisor has not answered), "
+                f"so the camera's network {self.network.network} cannot be checked against them. "
+                "It is checked again within a minute; try again then."
+            )
         return (
             f"The camera's network {self.network.network} overlaps "
             f"{', '.join(self.conflicts)}. Dashcam Sync only supports a camera on a network "

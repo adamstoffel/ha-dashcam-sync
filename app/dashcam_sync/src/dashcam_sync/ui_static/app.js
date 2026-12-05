@@ -285,6 +285,7 @@ const JOIN_REASONS = {
   not_in_range: "Home Assistant cannot see the camera's Wi-Fi. Is the camera on, and the car within range? Check the SSID too.",
   not_connected: "Home Assistant could not connect to the camera's Wi-Fi.",
   subnet_overlap: "The camera's network overlaps a network Home Assistant is on, so it is not joined. Run Network check on the camera for details.",
+  network_unknown: "Home Assistant's networks are not known yet, so the camera's network cannot be checked. Try again in a minute.",
 };
 const joinReason = (r) => {
   if (!r) return "";
@@ -292,7 +293,7 @@ const joinReason = (r) => {
   if (key === "no_adapter") return `Home Assistant has no Wi-Fi interface named ${esc(r.split(":")[1] || "")}.`;
   if (key === "app_unavailable") return "Home Assistant could not read the camera's Wi-Fi settings from the app.";
   // "subnet_overlap: <the app's explanation>": the explanation names the networks.
-  if (key === "subnet_overlap" && r.includes(":")) return esc(r.slice(r.indexOf(":") + 1).trim());
+  if (["subnet_overlap", "network_unknown"].includes(key) && r.includes(":")) return esc(r.slice(r.indexOf(":") + 1).trim());
   return esc(JOIN_REASONS[key] || r);
 };
 
@@ -591,7 +592,7 @@ async function wizard(existing) {
       try { b = await api("wizard/block", { method: "POST", body: preview }); }
       catch (e) { btn.disabled = false; return err(esc(e.message)); }
       btn.disabled = false;
-      if (b.blocked) return err(`<b>This camera's network is not supported.</b> ${esc(b.message)}`);
+      if (b.blocked) return err(`<b>${b.result === "network_unknown" ? "The camera's network cannot be checked yet." : "This camera's network is not supported."}</b> ${esc(b.message)}`);
     }
     if (st.step === 3) {
       if (!st.name) return err("Give the camera a name.");

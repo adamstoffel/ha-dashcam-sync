@@ -490,7 +490,7 @@ class Daemon:
         reasons = list(self.validation.get(camera_id, []))
         report = self.overlap.get(camera_id)
         if report is not None and report.blocked:
-            reasons.append("subnet_overlap")
+            reasons.append(report.result)
         if self.route_unsafe.get(camera_id) == "default_route_moved":
             reasons.append("default_route_changed")
         return reasons
@@ -708,7 +708,7 @@ class Daemon:
                 self.route_unsafe[cam.id] = "default_route_moved"
             elif (
                 report is not None
-                and report.blocked
+                and report.result == "subnet_overlap"
                 and self.network.joined_to(cam.interface, cam.ssid)
             ):
                 self.route_unsafe[cam.id] = "subnet_overlap"
@@ -792,7 +792,13 @@ class Daemon:
         return out
 
     def overlap_report(self, cam: CameraOptions, camera_ip: str | None = None) -> OverlapReport:
-        """The check for ``cam``, saved or not, without remembering it."""
+        """The check for ``cam``, saved or not, without remembering it.
+
+        With the Supervisor in use, no network read yet means nothing to compare: that is
+        never reported as clear (only the dev mode, with no Supervisor, has no networks).
+        """
+        if self.network.supervised and not self.network.known:
+            return OverlapReport("network_unknown", self.network_for(cam, camera_ip))
         return check_overlap(
             self.network_for(cam, camera_ip), self.home_networks(cam), self.camera_networks(cam)
         )
@@ -894,7 +900,7 @@ class Daemon:
         for name, problem in self.parse_problems.items():
             add("camera_invalid", None, entry=name, reasons=[problem])
         for cam_id, report in self.overlap.items():
-            if report.blocked:
+            if report.result == "subnet_overlap":  # not known yet is no repair: it passes
                 add(
                     "subnet_overlap",
                     cam_id,

@@ -174,6 +174,25 @@ async def test_a_camera_network_that_overlaps_home_is_never_joined(
     apply.assert_not_awaited()
 
 
+async def test_a_camera_network_that_could_not_be_checked_is_not_joined(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """The app does not know Home Assistant's networks yet: wait, never join and hope."""
+    fake_api.overlap = {"result": "network_unknown", "blocked": True, "conflicts": [],
+                        "message": "Home Assistant's networks are not known yet."}  # fmt: skip
+    apply = AsyncMock()
+    with (
+        patch(f"{W}.async_list_wifi_interfaces", return_value=ADAPTER),
+        patch(f"{W}.async_apply_profile", apply),
+    ):
+        _, state, reason = await join(hass, fake_api)
+    assert (state, reason) == (
+        "failed",
+        "network_unknown: Home Assistant's networks are not known yet.",
+    )
+    apply.assert_not_awaited()
+
+
 async def test_joins_for_one_camera_never_overlap(
     hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
 ) -> None:

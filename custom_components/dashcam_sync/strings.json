@@ -96,7 +96,8 @@
       "subnet_overlap": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own: change the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings), then set the camera's IP and subnet in the Dashcam Sync panel to match.",
       "wrong_password": "Home Assistant sees **{ssid}**, but the camera refused it. Usually the signal at Home Assistant's Wi-Fi adapter is weak (park closer), another device is connected to the camera, or the password is wrong. Submit to try again.",
       "not_in_range": "Home Assistant cannot see **{ssid}**. Is the camera on and in range? Submit to try again.",
-      "not_connected": "The Wi-Fi on **{interface}** did not come up. Submit to try again."
+      "not_connected": "The Wi-Fi on **{interface}** did not come up. Submit to try again.",
+      "network_unknown": "The app does not know Home Assistant's networks yet, so the camera's network {subnet} cannot be checked. Try again in a minute."
     },
     "abort": {
       "no_hotspot_cameras": "No hotspot camera is set up in the app yet.",

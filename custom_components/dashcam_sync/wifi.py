@@ -269,9 +269,11 @@ async def async_join_camera(
     except (DashcamSyncError, KeyError, ValueError) as err:
         return "failed", f"app_unavailable: {err}"
     if report.get("blocked"):
-        # Never join a network that overlaps home: the app's message names the clash.
+        # Never join a network that overlaps home (or that could not be checked yet):
+        # the app's message names the clash.
+        key = "network_unknown" if report.get("result") == "network_unknown" else "subnet_overlap"
         message = report.get("message")
-        return "failed", f"subnet_overlap: {message}" if message else "subnet_overlap"
+        return "failed", f"{key}: {message}" if message else key
     try:
         adapters = await async_list_wifi_interfaces(hass)
     except WifiUnavailable as err:

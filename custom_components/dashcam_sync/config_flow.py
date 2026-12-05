@@ -309,7 +309,11 @@ class DashcamSyncOptionsFlow(OptionsFlow):
             # A camera network that overlaps one Home Assistant is on is not supported.
             return self.async_show_form(
                 step_id="wifi_apply",
-                errors={"base": "subnet_overlap"},
+                errors={
+                    "base": "network_unknown"
+                    if report.get("result") == "network_unknown"
+                    else "subnet_overlap"
+                },
                 description_placeholders=placeholders,
             )
         try:

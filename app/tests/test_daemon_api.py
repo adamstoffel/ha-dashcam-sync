@@ -576,6 +576,33 @@ async def test_a_joined_camera_whose_network_overlaps_is_taken_down(stack: Stack
     assert stack.daemon.route_unsafe == {}
 
 
+async def test_unknown_home_networks_are_never_reported_clear(stack: Stack) -> None:
+    """With the Supervisor in use and no network read yet, nothing passes the check."""
+    from types import SimpleNamespace
+
+    from dashcam_sync.network import NetworkMonitor
+
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    stack.daemon.network = NetworkMonitor(SimpleNamespace(available=False))  # type: ignore[arg-type]
+    status, report = await stack.post("/api/v1/cameras/hot/overlap", {})
+    assert status == 200 and report["result"] == "network_unknown" and report["blocked"]
+    assert "not known yet" in report["message"]
+    assert stack.daemon.blocked_reasons("hot") == ["network_unknown"]
+    assert not any(i["key"] == "subnet_overlap" for i in stack.daemon.issues())  # no repair
+    assert stack.daemon.route_unsafe == {}  # and nothing is taken down for it
+    status, err = await stack.post(
+        "/api/v1/wizard/camera",
+        {"id": "second", "name": "Second", "connection": "hotspot", "interface": "wlan1",
+         "ssid": "CAM2", "wifi_password": "pw", "host": "192.168.201.1"},
+    )  # fmt: skip
+    assert status == 400 and "not known yet" in err["error"]
+    # Once the Supervisor has answered, the real check runs.
+    stack.daemon.network.set_interfaces(
+        [Interface("eth0", "ethernet", True, True, True, ["10.0.0.2/24"], "10.0.0.1", True)]
+    )
+    assert (await stack.post("/api/v1/cameras/hot/overlap", {}))[1]["result"] == "no_overlap"
+
+
 async def test_a_hotspot_camera_needs_an_ipv4_address(stack: Stack) -> None:
     """There is no DNS on the camera's network, and the check needs the address."""
     status, err = await stack.post(

@@ -138,6 +138,11 @@ class NetworkMonitor:
         self.error: str | None = None
 
     @property
+    def supervised(self) -> bool:
+        """Reading Home Assistant's networks from the Supervisor (not the dev mode)."""
+        return self._client is not None
+
+    @property
     def known(self) -> bool:
         """True once real data has arrived (False in dev mode)."""
         return self.updated > 0
