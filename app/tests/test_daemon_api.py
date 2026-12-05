@@ -618,6 +618,66 @@ async def test_the_kill_switch_follows_the_network_home_assistant_is_on(stack: S
     assert stack.daemon.route_unsafe == {}
 
 
+async def test_a_live_overlap_says_why_the_wifi_was_taken_down(stack: Stack) -> None:
+    """No report covers a paused camera, but the repair still names the clash."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    await stack.daemon.update_raw_options(lambda raw: raw["cameras"][-1].update({"enabled": False}))
+    on_wifi(stack, "192.168.200.10/24", "CAM", "192.168.200.254/24")
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {"hot": "subnet_overlap"}
+    [issue] = [i for i in stack.daemon.issues() if i["key"] == "subnet_overlap"]
+    assert issue["camera"] == "hot"
+    assert issue["placeholders"] == {
+        "subnet": "192.168.200.0/24", "conflicts": ["192.168.200.0/24 (home network)"]
+    }  # fmt: skip
+
+
+async def test_the_kill_switch_waits_for_the_link_to_be_up(stack: Stack) -> None:
+    """Still authenticating, the adapter's addresses are not in use: nothing to take down."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    eth0 = Interface("eth0", "ethernet", True, True, True, ["192.168.200.10/24"], "x", True)
+
+    def wlan0(ready: bool) -> Interface:
+        return Interface(
+            "wlan0", "wireless", True, True, False, ["192.168.200.254/24"], None, ready, "CAM"
+        )
+
+    stack.daemon.network.set_interfaces([eth0, wlan0(False)])
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {}
+    stack.daemon.network.set_interfaces([eth0, wlan0(True)])
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {"hot": "subnet_overlap"}
+
+
+async def test_two_cameras_saved_at_once_cannot_share_a_network(stack: Stack) -> None:
+    """Each save is checked against the cameras as they are when it is written."""
+    home_network(stack, "10.0.0.2/24")
+    store = stack.daemon.store
+    assert store is not None
+    read = store.read
+
+    async def slow_read() -> Any:  # the Supervisor answers over HTTP: other requests run
+        await asyncio.sleep(0.05)
+        return await read()
+
+    store.read = slow_read  # type: ignore[method-assign]
+
+    def camera(n: int, interface: str, host: str) -> dict[str, Any]:
+        return {"id": f"cam{n}", "name": f"Cam {n}", "connection": "hotspot",
+                "interface": interface, "ssid": f"CAM{n}", "wifi_password": "pw", "host": host}  # fmt: skip
+
+    results = await asyncio.gather(
+        stack.post("/api/v1/wizard/camera", camera(1, "wlan0", "192.168.200.1")),
+        stack.post("/api/v1/wizard/camera", camera(2, "wlan1", "192.168.200.9")),
+    )
+    assert sorted(status for status, _ in results) == [200, 400]
+    refused = next(body for status, body in results if status == 400)
+    assert "overlaps 192.168.200.0/24 (camera Cam" in refused["error"]
+    saved = [c.id for c in stack.daemon.options.cameras if c.id.startswith("cam")]
+    assert len(saved) == 1
+
+
 async def test_a_paused_camera_is_not_taken_down_for_wifi_it_is_not_on(stack: Stack) -> None:
     """Home on Wi-Fi through the adapter a paused camera names: the default route there is
     Home Assistant's own, not a camera's, so that adapter must stay up."""

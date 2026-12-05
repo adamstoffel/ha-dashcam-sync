@@ -762,15 +762,18 @@ class Daemon:
             raise ConfigError(network_problem(cam) or HOTSPOT_NEEDS_IP)
         return camera_network(ip, cam.subnet, cam.static_address)
 
-    def home_networks(self, cam: CameraOptions | None = None) -> list[Any]:
+    def home_networks(
+        self, cam: CameraOptions | None = None, cameras: list[CameraOptions] | None = None
+    ) -> list[Any]:
         """Networks Home Assistant is on, apart from the cameras' own Wi-Fi.
 
         A hotspot camera's interface is left out only while it is joined to that
         camera's SSID: an adapter on any other network (the home Wi-Fi, say) counts.
         Another camera's joined adapter is not dropped: ``camera_networks`` names it.
-        ``cam`` adds a camera that is not saved yet, from the wizard.
+        ``cam`` adds a camera that is not saved yet, from the wizard; ``cameras`` stands
+        in for the saved ones (the options being written, when a save is checked).
         """
-        cams = [c for c in self.options.cameras if c.connection == "hotspot"]
+        cams = [c for c in self._cameras(cameras) if c.connection == "hotspot"]
         if cam is not None:
             cams = [c for c in cams if c.id != cam.id] + [cam]
         own = {
@@ -778,7 +781,9 @@ class Daemon:
         }
         return self.network.home_networks({i for i in own if i})
 
-    def camera_networks(self, cam: CameraOptions) -> list[tuple[str, Any]]:
+    def camera_networks(
+        self, cam: CameraOptions, cameras: list[CameraOptions] | None = None
+    ) -> list[tuple[str, Any]]:
         """The networks the other hotspot cameras hold, by name.
 
         An enabled camera holds the network its options give. A camera whose Wi-Fi is
@@ -786,7 +791,7 @@ class Daemon:
         options have moved on since: Home Assistant is on that network until it leaves.
         """
         out: list[tuple[str, Any]] = []
-        for other in self.options.cameras:
+        for other in self._cameras(cameras):
             if other.id == cam.id or other.connection != "hotspot":
                 continue
             name = other.name or other.id
@@ -800,12 +805,19 @@ class Daemon:
             out += [(name, net) for net in dict.fromkeys(held)]
         return out
 
+    def _cameras(self, cameras: list[CameraOptions] | None) -> list[CameraOptions]:
+        return self.options.cameras if cameras is None else cameras
+
     def live_networks(self, cam: CameraOptions) -> list[Any]:
-        """The networks the camera's adapter is on, while it is joined to that camera's SSID."""
+        """The networks the camera's adapter is on, while it is up on that camera's SSID.
+
+        Up means joined and with its address in place (IPv4 ready): while it is still
+        authenticating, its addresses carry no routes yet.
+        """
         if not self.network.joined_to(cam.interface, cam.ssid):
             return []
         iface = self.network.interface(cam.interface)
-        return parse_networks(iface.addresses) if iface else []
+        return parse_networks(iface.addresses) if iface is not None and iface.ready else []
 
     def live_conflicts(self, cam: CameraOptions) -> list[str]:
         """What the network Home Assistant is on with this camera overlaps, right now.
@@ -825,16 +837,24 @@ class Daemon:
         ]
         return [conflict for net in live for conflict in find_conflicts(net, homes, others)]
 
-    def overlap_report(self, cam: CameraOptions, camera_ip: str | None = None) -> OverlapReport:
+    def overlap_report(
+        self,
+        cam: CameraOptions,
+        camera_ip: str | None = None,
+        cameras: list[CameraOptions] | None = None,
+    ) -> OverlapReport:
         """The check for ``cam``, saved or not, without remembering it.
 
         With the Supervisor in use, no network read yet means nothing to compare: that is
         never reported as clear (only the dev mode, with no Supervisor, has no networks).
+        ``cameras`` stands in for the saved cameras, as in ``home_networks``.
         """
         if self.network.supervised and not self.network.known:
             return OverlapReport("network_unknown", self.network_for(cam, camera_ip))
         return check_overlap(
-            self.network_for(cam, camera_ip), self.home_networks(cam), self.camera_networks(cam)
+            self.network_for(cam, camera_ip),
+            self.home_networks(cam, cameras),
+            self.camera_networks(cam, cameras),
         )
 
     async def run_overlap_check(self, camera_id: str) -> OverlapReport:
@@ -941,8 +961,10 @@ class Daemon:
             add("camera_invalid", cam_id, reasons=reasons)
         for name, problem in self.parse_problems.items():
             add("camera_invalid", None, entry=name, reasons=[problem])
+        overlapping = set()
         for cam_id, report in self.overlap.items():
             if report.result == "subnet_overlap":  # not known yet is no repair: it passes
+                overlapping.add(cam_id)
                 add(
                     "subnet_overlap",
                     cam_id,
@@ -950,8 +972,17 @@ class Daemon:
                     conflicts=report.conflicts,
                 )
         for cam_id, why in self.route_unsafe.items():
-            if why == "default_route_moved":  # an overlap has its own issue above
+            if why == "default_route_moved":
                 add("default_route_changed", cam_id, reason=why)
+            elif cam_id not in overlapping and (cam := self.options.camera(cam_id)) is not None:
+                # Taken down for the network it is on, which no report covers (a paused
+                # camera, or one whose options moved on): the repair still names the clash.
+                add(
+                    "subnet_overlap",
+                    cam_id,
+                    subnet=", ".join(str(net) for net in self.live_networks(cam)),
+                    conflicts=self.live_conflicts(cam),
+                )
         for cam_id, worker in self.workers.items():
             status = worker.status
             if status.restore_pending and status.sync_status in ("idle", "error"):

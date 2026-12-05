@@ -838,15 +838,22 @@ async def wizard_save_camera(request: web.Request) -> web.Response:
     if cam.host:
         await _camera_host(d, cam.host)
     entry = {k: v for k, v in cam.model_dump().items() if v is not None}
-    if cam.connection == "hotspot":
-        # Only a camera on a network of its own is supported: refuse one that overlaps
-        # a network Home Assistant is on, and say which, before anything is saved.
-        report = d.overlap_report(cam, cam.camera_ip)
-        if report.blocked:
-            return _error(400, report.message())
 
     def mutate(raw: dict[str, Any]) -> None:
         cams = raw.setdefault("cameras", [])
+        if cam.connection == "hotspot":
+            # Only a camera on a network of its own is supported: refuse one that overlaps
+            # a network Home Assistant is on, and say which, before anything is saved.
+            # Checked here, under the options lock, against the cameras as written now:
+            # two saves at once must not both pass. ConfigError answers 400.
+            saved = []
+            for item in cams:
+                if isinstance(item, dict) and item.get("id") != cam.id:
+                    with contextlib.suppress(ValueError):  # a broken entry is reported apart
+                        saved.append(CameraOptions.model_validate(item))
+            report = d.overlap_report(cam, cam.camera_ip, saved)
+            if report.blocked:
+                raise ConfigError(report.message())
         for i, existing in enumerate(cams):
             if existing.get("id") == cam.id:
                 cams[i] = entry

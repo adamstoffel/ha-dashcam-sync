@@ -326,7 +326,7 @@ async def test_the_panel_asks_home_assistant_to_join_a_hotspot(
         import ipaddress
 
         home = [ipaddress.IPv4Network("127.0.0.0/8")]
-        with patch.object(stack.daemon, "home_networks", lambda cam=None: home):
+        with patch.object(stack.daemon, "home_networks", lambda cam=None, cameras=None: home):
             refused = await ask()
         assert refused["state"] == "failed", refused
         assert refused["reason"].startswith(
@@ -336,7 +336,7 @@ async def test_the_panel_asks_home_assistant_to_join_a_hotspot(
 
         # A camera on a network of its own is joined, and the panel sees it.
         home = [ipaddress.IPv4Network("192.168.1.0/24")]
-        with patch.object(stack.daemon, "home_networks", lambda cam=None: home):
+        with patch.object(stack.daemon, "home_networks", lambda cam=None, cameras=None: home):
             joined = await ask()
     assert joined["state"] == "joined", joined
     assert seen[-2:] == ["connecting", "joined"]  # the panel shows the link coming up
