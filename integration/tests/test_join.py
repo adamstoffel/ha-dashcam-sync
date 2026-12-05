@@ -291,6 +291,46 @@ async def test_a_refused_link_is_tried_again(
     ]  # each try resets the wait
 
 
+async def test_every_try_checks_the_camera_network_again(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi, link_comes_up: AsyncMock
+) -> None:
+    """The home network or the camera's settings can change between tries: a later try
+    never joins on the first try's "clear", nor with the first try's profile."""
+    link_comes_up.side_effect = [("failed", "wrong_password"), ("joined", None)]
+    blocked = {"result": "subnet_overlap", "blocked": True, "conflicts": ["x"],
+               "message": "The camera's network 192.168.200.0/24 overlaps 192.168.200.0/24 (home network)."}  # fmt: skip
+    clear = dict(fake_api.overlap)
+
+    async def home_moved(*_args: object) -> None:
+        fake_api.overlap = blocked  # Home Assistant moved onto the camera's range meanwhile
+
+    with (
+        patch(f"{W}.async_list_wifi_interfaces", return_value=ADAPTER),
+        patch(f"{W}.async_apply_profile", AsyncMock(side_effect=home_moved)) as apply,
+        patch(f"{W}.JOIN_RETRY_DELAY", 0),
+    ):
+        _, state, reason = await join(hass, fake_api)
+        assert (state, reason) == ("failed", f"subnet_overlap: {blocked['message']}")
+        assert apply.await_count == 1  # the second try was never made
+
+        # A camera given a new network between tries is joined with the new profile.
+        fake_api.overlap = clear
+        fake_api.calls.clear()
+        link_comes_up.side_effect = [("failed", "wrong_password"), ("joined", None)]
+        moved = {**fake_api.wifi, "static_address": "192.168.201.254/24"}
+
+        async def readdressed(*_args: object) -> None:
+            fake_api.wifi = moved
+
+        apply.reset_mock()
+        apply.side_effect = readdressed
+        assert await join(hass, fake_api) == ("family_car", "joined", None)
+    assert [c.args[1].subnet for c in apply.await_args_list] == [
+        "192.168.200.0/24",
+        "192.168.201.0/24",
+    ]
+
+
 @pytest.mark.parametrize(
     ("answers", "tries", "final"),
     [

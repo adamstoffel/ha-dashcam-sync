@@ -555,6 +555,32 @@ async def test_two_cameras_on_overlapping_networks_are_refused(stack: Stack) -> 
     assert other.conflicts == ["192.168.200.0/24 (camera Hot)"]
 
 
+async def test_a_camera_still_on_its_wifi_keeps_its_network(stack: Stack) -> None:
+    """Paused, or given a new address, a camera whose Wi-Fi is still joined holds the
+    network its adapter is on: no other camera may take that range meanwhile."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    await stack.daemon.update_raw_options(lambda raw: raw["cameras"][-1].update({"enabled": False}))
+    on_wifi(stack, "10.0.0.2/24", "CAM", "192.168.200.254/24", extra=True)
+    second = {"id": "second", "name": "Second", "connection": "hotspot", "interface": "wlan1",
+              "ssid": "CAM2", "wifi_password": "pw", "host": "192.168.200.9"}  # fmt: skip
+    status, err = await stack.post("/api/v1/wizard/camera", second)
+    assert status == 400 and "overlaps 192.168.200.0/24 (camera Hot)" in err["error"]
+
+    # Moved to a new range in its options, but Home Assistant is still on the old one.
+    await stack.daemon.update_raw_options(
+        lambda raw: raw["cameras"][-1].update({"enabled": True, "host": "192.168.201.1"})
+    )
+    status, err = await stack.post("/api/v1/wizard/camera", second)
+    assert status == 400 and "overlaps 192.168.200.0/24 (camera Hot)" in err["error"]
+
+    # Off its Wi-Fi, the camera holds only the network its options give.
+    home_network(stack, "10.0.0.2/24")
+    status, _ = await stack.post("/api/v1/wizard/camera", second)
+    assert status == 200
+    hot = await stack.daemon.run_overlap_check("hot")
+    assert not hot.blocked and hot.conflicts == []
+
+
 async def test_a_joined_camera_whose_network_overlaps_is_taken_down(stack: Stack) -> None:
     """Paused is not enough while joined: the integration's kill switch drops the Wi-Fi."""
     await stack.daemon.update_raw_options(hotspot_options)  # 192.168.1.254: 192.168.1.0/24

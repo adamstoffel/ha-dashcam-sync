@@ -259,29 +259,15 @@ async def async_join_camera(
 
     The same checks as the options flow: the camera's network must overlap no network
     Home Assistant is on, the adapter must exist, and anything the Supervisor client
-    cannot do falls back to manual setup.
+    cannot do falls back to manual setup. They are made again before every try: the
+    home network or the camera's settings can change during the wait between tries.
     """
-    from .api import DashcamSyncError  # local import keeps this module free of the client
-
-    try:
-        report = await api.async_overlap(camera_id)
-        profile = profile_from_api(await api.async_wifi(camera_id))
-    except (DashcamSyncError, KeyError, ValueError) as err:
-        return "failed", f"app_unavailable: {err}"
-    if report.get("blocked"):
-        # Never join a network that overlaps home (or that could not be checked yet):
-        # the app's message names the clash.
-        key = "network_unknown" if report.get("result") == "network_unknown" else "subnet_overlap"
-        message = report.get("message")
-        return "failed", f"{key}: {message}" if message else key
-    try:
-        adapters = await async_list_wifi_interfaces(hass)
-    except WifiUnavailable as err:
-        return "manual", str(err)
-    if profile.interface not in {a.name for a in adapters}:
-        return "failed", f"no_adapter: {profile.interface}"
     result: tuple[str, str | None] = ("failed", "not_connected")
     for attempt in range(1, JOIN_ATTEMPTS + 1):
+        checked = await _profile_to_join(hass, api, camera_id)
+        if not isinstance(checked, WifiProfile):
+            return checked
+        profile = checked
         try:
             await async_apply_profile(hass, profile)
         except WifiLinkFailed:
@@ -302,6 +288,32 @@ async def async_join_camera(
         )  # fmt: skip
         await asyncio.sleep(JOIN_RETRY_DELAY)
     return result
+
+
+async def _profile_to_join(
+    hass: HomeAssistant, api: Any, camera_id: str
+) -> WifiProfile | tuple[str, str | None]:
+    """The camera's profile, as the app has it now, or why it must not be joined."""
+    from .api import DashcamSyncError  # local import keeps this module free of the client
+
+    try:
+        report = await api.async_overlap(camera_id)
+        profile = profile_from_api(await api.async_wifi(camera_id))
+    except (DashcamSyncError, KeyError, ValueError) as err:
+        return "failed", f"app_unavailable: {err}"
+    if report.get("blocked"):
+        # Never join a network that overlaps home (or that could not be checked yet):
+        # the app's message names the clash.
+        key = "network_unknown" if report.get("result") == "network_unknown" else "subnet_overlap"
+        message = report.get("message")
+        return "failed", f"{key}: {message}" if message else key
+    try:
+        adapters = await async_list_wifi_interfaces(hass)
+    except WifiUnavailable as err:
+        return "manual", str(err)
+    if profile.interface not in {a.name for a in adapters}:
+        return "failed", f"no_adapter: {profile.interface}"
+    return profile
 
 
 async def _report_connecting(api: Any, camera_id: str) -> None:

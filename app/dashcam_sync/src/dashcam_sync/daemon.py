@@ -29,7 +29,13 @@ from .engine import CameraWorker, SyncContext, Timing
 from .errors import ConfigError
 from .events import EventBus
 from .migrate import Migration, MigrationPlan, plan_migration
-from .netblock import CameraNetwork, OverlapReport, camera_network, check_overlap
+from .netblock import (
+    CameraNetwork,
+    OverlapReport,
+    camera_network,
+    check_overlap,
+    parse_networks,
+)
 from .network import NetworkMonitor, camera_reachable
 from .options import (
     AppOptions,
@@ -765,10 +771,11 @@ class Daemon:
         return camera_network(ip, cam.subnet, cam.static_address)
 
     def home_networks(self, cam: CameraOptions | None = None) -> list[Any]:
-        """Networks Home Assistant is on, apart from a camera's own Wi-Fi.
+        """Networks Home Assistant is on, apart from the cameras' own Wi-Fi.
 
         A hotspot camera's interface is left out only while it is joined to that
         camera's SSID: an adapter on any other network (the home Wi-Fi, say) counts.
+        Another camera's joined adapter is not dropped: ``camera_networks`` names it.
         ``cam`` adds a camera that is not saved yet, from the wizard.
         """
         cams = [c for c in self.options.cameras if c.connection == "hotspot"]
@@ -780,15 +787,27 @@ class Daemon:
         return self.network.home_networks({i for i in own if i})
 
     def camera_networks(self, cam: CameraOptions) -> list[tuple[str, Any]]:
-        """The networks of the other enabled hotspot cameras, by name."""
+        """The networks the other hotspot cameras hold, by name.
+
+        An enabled camera holds the network its options give. A camera whose Wi-Fi is
+        joined also holds the network its adapter is on, paused or not, and even if its
+        options have moved on since: Home Assistant is on that network until it leaves.
+        """
         out: list[tuple[str, Any]] = []
         for other in self.options.cameras:
-            if other.id == cam.id or not other.enabled or other.connection != "hotspot":
+            if other.id == cam.id or other.connection != "hotspot":
                 continue
-            try:
-                out.append((other.name or other.id, self.network_for(other).network))
-            except ConfigError:  # not checkable yet: its own check says so
-                continue
+            name = other.name or other.id
+            held = []
+            if other.enabled:
+                try:
+                    held.append(self.network_for(other).network)
+                except ConfigError:  # not checkable yet: its own check says so
+                    pass
+            if self.network.joined_to(other.interface, other.ssid):
+                iface = self.network.interface(other.interface)
+                held += parse_networks(iface.addresses if iface else [])
+            out += [(name, net) for net in dict.fromkeys(held)]
         return out
 
     def overlap_report(self, cam: CameraOptions, camera_ip: str | None = None) -> OverlapReport:
