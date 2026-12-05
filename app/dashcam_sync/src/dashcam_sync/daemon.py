@@ -491,7 +491,7 @@ class Daemon:
         report = self.overlap.get(camera_id)
         if report is not None and report.blocked:
             reasons.append("subnet_overlap")
-        if camera_id in self.route_unsafe:
+        if self.route_unsafe.get(camera_id) == "default_route_moved":
             reasons.append("default_route_changed")
         return reasons
 
@@ -690,14 +690,28 @@ class Daemon:
             )
 
     def _check_route_safety(self) -> None:
-        """After joining a hotspot, the default route must still be wired."""
+        """While Home Assistant is joined to a camera, it must stay safe to be.
+
+        The default route must still be wired, and the camera's network must not overlap
+        a network Home Assistant is on. Either way the integration's kill switch takes
+        the camera's interface down (the "safety" event, and the snapshot on reconnect).
+        An overlap only counts while the interface is joined to that camera's SSID, so
+        an adapter on another network is never taken down for it.
+        """
         hotspot_ifaces = {c.interface for c in self.options.cameras if c.interface}
         joined = [c for c in self.options.cameras if c.enabled and self.network.link_matches(c)]
         before = dict(self.route_unsafe)
         route_ok = self.network.default_route_ok({i for i in hotspot_ifaces if i})
         for cam in joined:
+            report = self.overlap.get(cam.id)
             if route_ok is False:
                 self.route_unsafe[cam.id] = "default_route_moved"
+            elif (
+                report is not None
+                and report.blocked
+                and self.network.joined_to(cam.interface, cam.ssid)
+            ):
+                self.route_unsafe[cam.id] = "subnet_overlap"
             else:
                 self.route_unsafe.pop(cam.id, None)
         for cam_id in list(self.route_unsafe):
@@ -750,10 +764,37 @@ class Daemon:
             raise ConfigError("the camera's address is not known yet")
         return camera_network(ip, cam.subnet, cam.static_address)
 
-    def home_networks(self) -> list[Any]:
-        """Networks Home Assistant is on, apart from the cameras' own Wi-Fi interfaces."""
-        return self.network.home_networks(
-            {c.interface for c in self.options.cameras if c.interface}
+    def home_networks(self, cam: CameraOptions | None = None) -> list[Any]:
+        """Networks Home Assistant is on, apart from a camera's own Wi-Fi.
+
+        A hotspot camera's interface is left out only while it is joined to that
+        camera's SSID: an adapter on any other network (the home Wi-Fi, say) counts.
+        ``cam`` adds a camera that is not saved yet, from the wizard.
+        """
+        cams = [c for c in self.options.cameras if c.connection == "hotspot"]
+        if cam is not None:
+            cams = [c for c in cams if c.id != cam.id] + [cam]
+        own = {
+            c.interface for c in cams if c.interface and self.network.joined_to(c.interface, c.ssid)
+        }
+        return self.network.home_networks({i for i in own if i})
+
+    def camera_networks(self, cam: CameraOptions) -> list[tuple[str, Any]]:
+        """The networks of the other enabled hotspot cameras, by name."""
+        out: list[tuple[str, Any]] = []
+        for other in self.options.cameras:
+            if other.id == cam.id or not other.enabled or other.connection != "hotspot":
+                continue
+            try:
+                out.append((other.name or other.id, self.network_for(other).network))
+            except ConfigError:  # not checkable yet: its own check says so
+                continue
+        return out
+
+    def overlap_report(self, cam: CameraOptions, camera_ip: str | None = None) -> OverlapReport:
+        """The check for ``cam``, saved or not, without remembering it."""
+        return check_overlap(
+            self.network_for(cam, camera_ip), self.home_networks(cam), self.camera_networks(cam)
         )
 
     async def run_overlap_check(self, camera_id: str) -> OverlapReport:
@@ -763,7 +804,7 @@ class Daemon:
             raise ConfigError(f"unknown camera {camera_id}")
         if cam.connection != "hotspot":
             raise ConfigError("the network check only applies to hotspot cameras")
-        report = check_overlap(self.network_for(cam), self.home_networks())
+        report = self.overlap_report(cam)
         previous = self.overlap.get(camera_id)
         self.overlap[camera_id] = report
         self.overlap_checked[camera_id] = time.time()
@@ -771,6 +812,7 @@ class Daemon:
             if report.blocked:
                 _LOGGER.warning("%s: %s", cam.id, report.message())
             self.bus.publish("overlap", camera=camera_id, report=report.as_dict())
+            self._check_route_safety()  # a joined camera that now overlaps is dropped now
         return report
 
     async def _retention_loop(self) -> None:
@@ -860,7 +902,8 @@ class Daemon:
                     conflicts=report.conflicts,
                 )
         for cam_id, why in self.route_unsafe.items():
-            add("default_route_changed", cam_id, reason=why)
+            if why == "default_route_moved":  # an overlap has its own issue above
+                add("default_route_changed", cam_id, reason=why)
         for cam_id, worker in self.workers.items():
             status = worker.status
             if status.restore_pending and status.sync_status in ("idle", "error"):
@@ -936,6 +979,9 @@ class Daemon:
                 "error": self.network.error,
             },
             "overlap": {cid: r.as_dict() for cid, r in self.overlap.items()},
+            # Cameras whose Wi-Fi must be taken down now: the integration acts on this
+            # on every snapshot too, so a restart or reconnect cannot miss it.
+            "route_unsafe": sorted(self.route_unsafe),
         }
 
     # -------------------------------------------------------- option editing

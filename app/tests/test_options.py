@@ -93,6 +93,9 @@ def test_validation_rules() -> None:
                 cam(id="d", static_address="bad", interface="wlan2"),
                 cam(id="e", static_address="192.168.1.253/30", interface="wlan3"),
                 cam(id="g", connection="lan", host="10.0.0.9"),
+                cam(id="h", host="dashcam.example", interface="wlan4"),
+                cam(id="i", host="192.168.200.1:80", interface="wlan5"),
+                cam(id="j", connection="lan", host="dashcam.example"),
             ]
         }
     )
@@ -103,6 +106,11 @@ def test_validation_rules() -> None:
     assert problems["d"] == ["Home Assistant's address is not an IPv4 address: bad"]
     assert "e" not in problems
     assert "g" not in problems
+    # A hotspot camera is reached with no DNS: only an address will do.
+    assert problems["h"] == [
+        "a hotspot camera's address must be an IPv4 address like 192.168.1.254, not dashcam.example"
+    ]
+    assert "i" not in problems and "j" not in problems
 
 
 def test_only_one_hotspot_camera_per_interface() -> None:

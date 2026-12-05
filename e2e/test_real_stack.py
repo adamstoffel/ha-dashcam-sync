@@ -78,8 +78,13 @@ async def test_camera_to_entities(hass: HomeAssistant, stack: Stack) -> None:
     assert hass.states.get("switch.family_car_auto_sync").state == STATE_ON
     assert float(hass.states.get("sensor.dashcam_sync_local_storage_used").state) >= 0
     assert hass.states.get("camera.family_car_live") is not None
-    event = hass.states.get("sensor.family_car_last_event_clip")
-    assert event.state.startswith("2026-11-22T")  # the RO/ clip is an event
+    # The RO/ clip is an event. Its time reaches Home Assistant in its own push, after
+    # post-processing; the last-sync state awaited above can arrive before it.
+    await wait_for(
+        hass,
+        lambda: hass.states.get("sensor.family_car_last_event_clip").state.startswith("2026-11-22T"),  # type: ignore[union-attr]
+        describe=lambda: stack_state(hass, stack),
+    )
     # The real integration tells the real app which release it is: a matched pair, so the
     # panel shows no pairing warning and Home Assistant raises no release repair.
     pairing = stack.daemon.integration_payload()
@@ -321,7 +326,7 @@ async def test_the_panel_asks_home_assistant_to_join_a_hotspot(
         import ipaddress
 
         home = [ipaddress.IPv4Network("127.0.0.0/8")]
-        with patch.object(stack.daemon, "home_networks", lambda: home):
+        with patch.object(stack.daemon, "home_networks", lambda cam=None: home):
             refused = await ask()
         assert refused["state"] == "failed", refused
         assert refused["reason"].startswith(
@@ -331,7 +336,7 @@ async def test_the_panel_asks_home_assistant_to_join_a_hotspot(
 
         # A camera on a network of its own is joined, and the panel sees it.
         home = [ipaddress.IPv4Network("192.168.1.0/24")]
-        with patch.object(stack.daemon, "home_networks", lambda: home):
+        with patch.object(stack.daemon, "home_networks", lambda cam=None: home):
             joined = await ask()
     assert joined["state"] == "joined", joined
     assert seen[-2:] == ["connecting", "joined"]  # the panel shows the link coming up

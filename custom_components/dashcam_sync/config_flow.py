@@ -35,9 +35,11 @@ from .const import (
 )
 from .coordinator import DashcamSyncConfigEntry
 from .wifi import (
+    WifiLinkFailed,
     WifiUnavailable,
     async_apply_profile,
     async_list_wifi_interfaces,
+    async_why_not_joined,
     profile_from_api,
 )
 
@@ -325,6 +327,13 @@ class DashcamSyncOptionsFlow(OptionsFlow):
             return self.async_show_form(step_id="wifi_apply", description_placeholders=placeholders)
         try:
             await async_apply_profile(self.hass, profile)
+        except WifiLinkFailed:
+            # The profile was taken and the link did not come up: say why, as the panel
+            # does, instead of sending a working setup to the by-hand steps.
+            _, reason = await async_why_not_joined(self.hass, profile)
+            return self.async_show_form(
+                step_id="wifi_apply", errors={"base": reason}, description_placeholders=placeholders
+            )
         except WifiUnavailable:
             self._profile = placeholders
             return await self.async_step_wifi_manual()

@@ -22,7 +22,7 @@ from custom_components.dashcam_sync.const import (
     CONF_TOKEN,
     DOMAIN,
 )
-from custom_components.dashcam_sync.wifi import WifiInterface, WifiUnavailable
+from custom_components.dashcam_sync.wifi import WifiInterface, WifiLinkFailed, WifiUnavailable
 
 from .conftest import FakeApi
 
@@ -287,6 +287,27 @@ async def test_wifi_never_joins_a_camera_network_that_overlaps_home(
         )
         assert placeholders["subnet"] == "192.168.200.0/24"
     apply.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("visible", "error"),
+    [([{"ssid": "CAMWIFI"}], "wrong_password"), ([{"ssid": "HOME"}], "not_in_range")],
+)
+async def test_wifi_says_why_the_link_did_not_come_up(
+    hass: HomeAssistant, loaded: MockConfigEntry, visible: list[dict], error: str
+) -> None:
+    """The Supervisor took the profile and the link failed: not a case for the by-hand steps."""
+    W = "custom_components.dashcam_sync.config_flow"
+    with (
+        patch(f"{W}.async_list_wifi_interfaces", return_value=[WifiInterface("wlan0", False, True, None)]),
+        patch(f"{W}.async_apply_profile", side_effect=WifiLinkFailed("Activating connection failed")),
+        patch("custom_components.dashcam_sync.wifi.async_scan_access_points", return_value=visible),
+    ):  # fmt: skip
+        result = await start_wifi(hass, loaded)
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "wifi_apply"
+    assert result["errors"] == {"base": error}
+    assert result["description_placeholders"]["ssid"] == "CAMWIFI"
 
 
 async def test_wifi_no_adapter(hass: HomeAssistant, loaded: MockConfigEntry) -> None:

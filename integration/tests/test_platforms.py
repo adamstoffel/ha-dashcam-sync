@@ -238,6 +238,20 @@ async def test_safety_message_disconnects_the_wifi(
         disconnect.assert_awaited_once()
 
 
+async def test_a_snapshot_on_reconnect_disconnects_flagged_cameras(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """A camera flagged while the push was down (a restart, an older profile) still drops."""
+    with patch("custom_components.dashcam_sync.async_disconnect") as disconnect:
+        fake_api.push({"type": "snapshot", **fake_api.status, "route_unsafe": ["family_car"]})
+        await hass.async_block_till_done()
+        disconnect.assert_awaited_once_with(hass, "wlan0")
+        fake_api.push({"type": "snapshot", **fake_api.status, "route_unsafe": []})
+        fake_api.push({"type": "snapshot", **fake_api.status})  # an older app: no such key
+        await hass.async_block_till_done()
+        disconnect.assert_awaited_once()
+
+
 async def test_disconnect_failure_is_logged(
     hass: HomeAssistant,
     loaded: MockConfigEntry,

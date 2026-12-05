@@ -175,10 +175,21 @@ class OverlapReport:
         }
 
 
-def check_overlap(network: CameraNetwork, home_networks: Iterable[IPv4Net]) -> OverlapReport:
-    """Does the camera's network overlap a network Home Assistant is on, or its own?"""
+def check_overlap(
+    network: CameraNetwork,
+    home_networks: Iterable[IPv4Net],
+    other_cameras: Iterable[tuple[str, IPv4Net]] = (),
+) -> OverlapReport:
+    """Does the camera's network overlap a network Home Assistant is on, or its own?
+
+    ``other_cameras`` are the other hotspot cameras' networks, by name: two cameras on
+    overlapping networks would give Home Assistant the same routes on two adapters.
+    """
     homes = list(home_networks)
     conflicts = [f"{net} (home network)" for net in homes if network.network.overlaps(net)]
+    conflicts += [
+        f"{net} (camera {name})" for name, net in other_cameras if network.network.overlaps(net)
+    ]
     conflicts += [
         f"{net} ({name})" for name, net in INTERNAL_NETWORKS if network.network.overlaps(net)
     ]

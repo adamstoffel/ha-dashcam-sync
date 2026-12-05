@@ -93,7 +93,10 @@
     },
     "error": {
       "no_adapter": "Home Assistant has no wireless interface named {interface}. Check the adapter and the interface name in the app.",
-      "subnet_overlap": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own: change the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings), then set the camera's IP and subnet in the Dashcam Sync panel to match."
+      "subnet_overlap": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own: change the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings), then set the camera's IP and subnet in the Dashcam Sync panel to match.",
+      "wrong_password": "Home Assistant sees **{ssid}**, but the camera refused it. Usually the signal at Home Assistant's Wi-Fi adapter is weak (park closer), another device is connected to the camera, or the password is wrong. Submit to try again.",
+      "not_in_range": "Home Assistant cannot see **{ssid}**. Is the camera on and in range? Submit to try again.",
+      "not_connected": "The Wi-Fi on **{interface}** did not come up. Submit to try again."
     },
     "abort": {
       "no_hotspot_cameras": "No hotspot camera is set up in the app yet.",
@@ -280,7 +283,7 @@
         "step": {
           "confirm": {
             "title": "Check the camera's network again",
-            "description": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own, so {camera} stays paused.\n\nChange the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings) to one Home Assistant does not use, for example 192.168.200.0/24. Then set the camera's IP and subnet in the Dashcam Sync panel to match, and press submit to check again."
+            "description": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own, so {camera} stays paused, and Home Assistant leaves its Wi-Fi while the overlap lasts.\n\nChange the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings) to one Home Assistant and your other cameras do not use, for example 192.168.200.0/24. Then set the camera's IP and subnet in the Dashcam Sync panel to match, and press submit to check again."
           }
         },
         "error": {

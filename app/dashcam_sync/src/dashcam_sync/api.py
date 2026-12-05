@@ -26,7 +26,13 @@ from .detect import detect
 from .errors import ConfigError, DashcamError, UnsupportedCamera
 from .hostcheck import validate_camera_host
 from .models import Kind
-from .options import CameraOptions, RetentionOptions, StorageOptions, SyncOptions
+from .options import (
+    CameraOptions,
+    RetentionOptions,
+    StorageOptions,
+    SyncOptions,
+    network_problem,
+)
 from .profile import capture_profile
 from .storage import attached_storage
 from .supervisor import SupervisorError
@@ -718,14 +724,20 @@ async def wizard_block(request: web.Request) -> web.Response:
     """Preview a camera's network in the wizard: Home Assistant's address and the check."""
     d = _daemon(request)
     body = await _json(request)
-    from .netblock import camera_network, check_overlap
-
-    net = camera_network(
-        str(body.get("camera_ip") or ""),
-        str(body.get("subnet") or "") or None,
-        str(body.get("static_address") or "") or None,
-    )
-    return web.json_response(check_overlap(net, d.home_networks()).as_dict())
+    text = {k: str(body.get(k) or "").strip() or None for k in ("camera_ip", "subnet", "static_address", "interface", "ssid", "id")}  # fmt: skip
+    if not text["camera_ip"]:
+        raise ConfigError("the camera's address is missing")
+    try:
+        # The camera as the wizard has it so far: its adapter, when already joined to
+        # its SSID by hand, is the camera's network, not a home network.
+        cam = CameraOptions.model_validate(
+            {"id": text["id"] or "wizard_preview", "connection": "hotspot",
+             "interface": text["interface"], "ssid": text["ssid"], "host": text["camera_ip"],
+             "subnet": text["subnet"], "static_address": text["static_address"]}
+        )  # fmt: skip
+    except ValueError as err:
+        return _error(400, _invalid(err))
+    return web.json_response(d.overlap_report(cam, text["camera_ip"]).as_dict())
 
 
 async def wizard_storage_test(request: web.Request) -> web.Response:
@@ -799,7 +811,8 @@ async def camera_join_result(request: web.Request) -> web.Response:
     if state not in JOIN_STATES:
         return _error(400, f"state must be one of {list(JOIN_STATES)}")
     reason = body.get("reason")
-    d.set_join_result(cam.id, str(state), str(reason)[:200] if reason else None)
+    # Long enough for an overlap explanation, which names every clashing network.
+    d.set_join_result(cam.id, str(state), str(reason)[:2000] if reason else None)
     return web.json_response({"ok": True})
 
 
@@ -814,17 +827,18 @@ async def wizard_save_camera(request: web.Request) -> web.Response:
         cam = CameraOptions.model_validate(body)
     except ValueError as err:
         return _error(400, _invalid(err))
+    problem = network_problem(cam) if cam.connection == "hotspot" else None
+    if problem:  # a host name, or a subnet and addresses that do not fit together
+        return _error(400, problem[0].upper() + problem[1:])
     if cam.host:
         await _camera_host(d, cam.host)
     entry = {k: v for k, v in cam.model_dump().items() if v is not None}
     if cam.connection == "hotspot":
         # Only a camera on a network of its own is supported: refuse one that overlaps
         # a network Home Assistant is on, and say which, before anything is saved.
-        from .netblock import check_overlap
-
         ip = cam.camera_ip  # a camera found by detection later is checked then
         if ip:
-            report = check_overlap(d.network_for(cam, ip), d.home_networks())
+            report = d.overlap_report(cam, ip)
             if report.blocked:
                 return _error(400, report.message())
 

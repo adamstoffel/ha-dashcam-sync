@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from aiohttp import web
 import dashcam_sync.daemon as daemon_mod
 from dashcam_sync.daemon import Daemon, DaemonConfig
 from dashcam_sync.engine import Timing
+from dashcam_sync.netblock import camera_network, check_overlap
 from dashcam_sync.network import Interface, parse_interfaces
 from dashcam_sync.supervisor import (
     FileOptionsStore,
@@ -484,6 +486,105 @@ async def test_the_wizard_refuses_a_camera_network_that_overlaps_home(stack: Sta
     assert stack.daemon.options.camera("hot") is None  # nothing saved
     _, preview = await stack.post("/api/v1/wizard/block", {"camera_ip": "192.168.1.254"})
     assert preview["blocked"] and preview["message"] == err["error"]
+
+
+def on_wifi(stack: Stack, home: str, ssid: str, address: str, *, extra: bool = False) -> None:
+    """Home on eth0 (wired, primary), and wlan0 up on the Wi-Fi named ``ssid``."""
+    stack.daemon.network.set_interfaces(
+        [
+            Interface("eth0", "ethernet", True, True, True, [home], "192.168.1.1", True),
+            Interface("wlan0", "wireless", True, True, False, [address], None, True, ssid),
+            *([Interface("wlan1", "wireless", True, False, False)] if extra else []),
+        ]
+    )
+
+
+def at(host: str) -> Callable[[dict[str, Any]], None]:
+    def change(raw: dict[str, Any]) -> None:
+        hotspot_options(raw)
+        raw["cameras"][-1]["host"] = host
+
+    return change
+
+
+async def test_a_camera_adapter_counts_as_home_unless_joined_to_that_camera(stack: Stack) -> None:
+    """Only the camera's own Wi-Fi is left out: the same adapter on the home Wi-Fi counts."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    on_wifi(stack, "10.0.0.2/24", "CAM", "192.168.200.254/24")
+    assert not (await stack.post("/api/v1/cameras/hot/overlap", {}))[1]["blocked"]
+    on_wifi(stack, "10.0.0.2/24", "HOME", "192.168.200.7/24")
+    report = (await stack.post("/api/v1/cameras/hot/overlap", {}))[1]
+    assert report["blocked"] and report["conflicts"] == ["192.168.200.0/24 (home network)"]
+    assert stack.daemon.route_unsafe == {}  # not on the camera's Wi-Fi: never taken down
+
+
+async def test_the_wizard_leaves_out_an_adapter_already_joined_to_the_camera(stack: Stack) -> None:
+    """Joined by hand before the camera is saved: its network is the camera's, not home."""
+    on_wifi(stack, "10.0.0.2/24", "CARDV", "192.168.200.100/24")
+    preview = {"camera_ip": "192.168.200.1"}
+    assert (await stack.post("/api/v1/wizard/block", preview))[1]["blocked"]
+    preview |= {"interface": "wlan0", "ssid": "CARDV"}
+    status, report = await stack.post("/api/v1/wizard/block", preview)
+    assert status == 200 and not report["blocked"], report
+    status, _ = await stack.post(
+        "/api/v1/wizard/camera",
+        {"id": "hot", "name": "Hot", "connection": "hotspot", "interface": "wlan0",
+         "ssid": "CARDV", "wifi_password": "pw", "host": "192.168.200.1"},
+    )  # fmt: skip
+    assert status == 200
+
+
+async def test_two_cameras_on_overlapping_networks_are_refused(stack: Stack) -> None:
+    """Two adapters on one range would give Home Assistant the same routes twice."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    on_wifi(stack, "10.0.0.2/24", "CAM", "192.168.200.254/24", extra=True)
+    second = {"id": "second", "name": "Second", "connection": "hotspot", "interface": "wlan1",
+              "ssid": "CAM2", "wifi_password": "pw", "host": "192.168.200.9"}  # fmt: skip
+    status, err = await stack.post("/api/v1/wizard/camera", second)
+    assert status == 400 and "overlaps 192.168.200.0/24 (camera Hot)" in err["error"]
+    assert stack.daemon.options.camera("second") is None
+    status, _ = await stack.post("/api/v1/wizard/camera", {**second, "host": "192.168.201.1"})
+    assert status == 200
+    # Set up side by side some other way (the Configuration tab): both are paused.
+    await stack.daemon.update_raw_options(
+        lambda raw: raw["cameras"][-1].update({"host": "192.168.200.9"})
+    )
+    hot = await stack.daemon.run_overlap_check("hot")
+    other = await stack.daemon.run_overlap_check("second")
+    assert hot.conflicts == ["192.168.200.0/24 (camera Second)"]
+    assert other.conflicts == ["192.168.200.0/24 (camera Hot)"]
+
+
+async def test_a_joined_camera_whose_network_overlaps_is_taken_down(stack: Stack) -> None:
+    """Paused is not enough while joined: the integration's kill switch drops the Wi-Fi."""
+    await stack.daemon.update_raw_options(hotspot_options)  # 192.168.1.254: 192.168.1.0/24
+    queue = stack.daemon.bus.subscribe()
+    # Joined to the camera (an older version's profile), the wired route intact.
+    on_wifi(stack, "192.168.1.10/24", "CAM", "192.168.1.253/24")
+    assert (await stack.daemon.run_overlap_check("hot")).blocked
+    assert stack.daemon.route_unsafe == {"hot": "subnet_overlap"}
+    events = [queue.get_nowait() for _ in range(queue.qsize())]
+    assert any(e["type"] == "safety" and e["route_unsafe"] == ["hot"] for e in events)
+    snap = stack.daemon.status_payload()
+    assert snap["route_unsafe"] == ["hot"]  # a reconnecting integration acts on it too
+    keys = [i["key"] for i in snap["issues"]]
+    assert "subnet_overlap" in keys and "default_route_changed" not in keys
+    assert stack.daemon.blocked_reasons("hot") == ["subnet_overlap"]
+    # Taken down: nothing left to do.
+    home_network(stack, "192.168.1.10/24")
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {}
+
+
+async def test_a_hotspot_camera_needs_an_ipv4_address(stack: Stack) -> None:
+    """There is no DNS on the camera's network, and the check needs the address."""
+    status, err = await stack.post(
+        "/api/v1/wizard/camera",
+        {"id": "hot", "name": "Hot", "connection": "hotspot", "interface": "wlan0",
+         "ssid": "CAM", "wifi_password": "pw", "host": "dashcam.example"},
+    )  # fmt: skip
+    assert status == 400 and "must be an IPv4 address" in err["error"]
+    assert stack.daemon.options.camera("hot") is None
 
 
 async def test_wifi_credentials_only_on_the_token_api(stack: Stack) -> None:
@@ -1043,6 +1144,18 @@ async def test_a_join_request_reaches_the_integration_and_its_answer_is_shown(
     assert now["state"] == "failed" and now["reason"] == "no_adapter: wlan0"
     status, err = await stack.post("/api/v1/cameras/hot/join-result", {"state": "bogus"})
     assert status == 400
+    # An overlap explanation names every clashing network and the fix: kept whole.
+    why = (
+        "subnet_overlap: "
+        + check_overlap(
+            camera_network("192.168.1.254"),
+            [ipaddress.IPv4Network("192.168.1.0/24")],
+            [("Second car", ipaddress.IPv4Network("192.168.1.0/25"))],
+        ).message()
+    )
+    assert len(why) > 400
+    await stack.post("/api/v1/cameras/hot/join-result", {"state": "failed", "reason": why})
+    assert (await stack.get("/api/v1/cameras/hot/join"))[1]["reason"] == why
 
 
 async def test_an_unanswered_join_request_turns_manual(

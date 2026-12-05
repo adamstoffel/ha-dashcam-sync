@@ -34,7 +34,8 @@ type DashcamSyncConfigEntry = ConfigEntry[DashcamSyncRuntimeData]
 
 def _valid_hub(data: Payload, *, require_cameras: bool = False) -> bool:
     """The shapes the entities rely on, so one bad message cannot poison the state."""
-    checks = {"cameras": dict, "storage": dict, "issues": list, "network": dict, "overlap": dict}
+    checks = {"cameras": dict, "storage": dict, "issues": list, "network": dict, "overlap": dict,
+              "route_unsafe": list}  # fmt: skip
     if require_cameras and not isinstance(data.get("cameras"), dict):
         return False
     return all(isinstance(data[key], kind) for key, kind in checks.items() if key in data)
@@ -184,6 +185,11 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
             self._note_push(message)
             self.async_set_updated_data(snapshot)
             self.hass.async_create_task(self._async_refresh_latest_events(snapshot))
+            # A connect or reconnect: a camera whose Wi-Fi must come down (its network
+            # overlaps home, or the default route moved) may have been flagged meanwhile.
+            unsafe = [str(c) for c in snapshot.get("route_unsafe") or []]
+            if unsafe and self.unsafe_handler is not None:
+                self.hass.async_create_task(self.unsafe_handler(unsafe))
             return
         if data is None:
             return

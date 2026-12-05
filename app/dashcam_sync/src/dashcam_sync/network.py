@@ -171,6 +171,11 @@ class NetworkMonitor:
     def has_wifi_adapter(self) -> bool:
         return bool(self.wireless_interfaces)
 
+    def joined_to(self, interface: str | None, ssid: str | None) -> bool:
+        """Is ``interface`` up on the network named ``ssid``? Only a known SSID counts."""
+        iface = self.interface(interface)
+        return bool(ssid and iface is not None and iface.connected and iface.ssid == ssid)
+
     def home_networks(self, exclude: set[str] | None = None) -> list[IPv4Net]:
         exclude = exclude or set()
         nets: list[IPv4Net] = []

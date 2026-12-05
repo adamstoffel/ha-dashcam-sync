@@ -586,7 +586,9 @@ async function wizard(existing) {
       // The camera's network must be clear of every network Home Assistant is on.
       const btn = $("#w-next", box); btn.disabled = true;
       let b;
-      try { b = await api("wizard/block", { method: "POST", body: { camera_ip: st.host.split(":")[0], subnet: st.subnet, static_address: st.static_address } }); }
+      // The adapter and SSID too: an adapter already joined to this camera is its network, not home.
+      const preview = { camera_ip: st.host.split(":")[0], subnet: st.subnet, static_address: st.static_address, interface: st.interface, ssid: st.ssid, id: st.id };  // once saved (a step back), not counted as another camera
+      try { b = await api("wizard/block", { method: "POST", body: preview }); }
       catch (e) { btn.disabled = false; return err(esc(e.message)); }
       btn.disabled = false;
       if (b.blocked) return err(`<b>This camera's network is not supported.</b> ${esc(b.message)}`);
@@ -617,7 +619,7 @@ async function wizard(existing) {
         let b = null;
         // The camera is saved by now: show the address actually in use, not a preview.
         if (st.connection === "hotspot") b = await api(`cameras/${st.id}/overlap`).catch(() => null)
-          || await api("wizard/block", { method: "POST", body: { camera_ip: r.host.split(":")[0], subnet: st.subnet, static_address: st.static_address } }).catch(() => null);
+          || await api("wizard/block", { method: "POST", body: { camera_ip: r.host.split(":")[0], subnet: st.subnet, static_address: st.static_address, interface: st.interface, ssid: st.ssid, id: st.id } }).catch(() => null);
         return summary(r, b);
       } catch (e) { return null; }
     };

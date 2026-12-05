@@ -186,11 +186,17 @@ def load_options(path: Path) -> tuple[AppOptions, dict[str, str]]:
     return parse_options(raw), invalid_camera_entries(raw)
 
 
-def _network_problem(cam: CameraOptions) -> str | None:
+def network_problem(cam: CameraOptions) -> str | None:
     """Why a hotspot camera's subnet and addresses do not fit together, if they do not."""
     from .errors import ConfigError
     from .netblock import camera_network, parse_host_address, parse_subnet
 
+    if cam.host and not cam.camera_ip:
+        # Home Assistant joins with no DNS: a name could not be looked up there, and the
+        # network check needs the address.
+        return (
+            f"a hotspot camera's address must be an IPv4 address like 192.168.1.254, not {cam.host}"
+        )
     try:
         if cam.camera_ip:
             camera_network(cam.camera_ip, cam.subnet, cam.static_address)
@@ -241,7 +247,7 @@ def validate_cameras(
                     add(cam.id, "interface_in_use")
                 else:
                     hotspot_by_interface[cam.interface] = cam.id
-            problem = _network_problem(cam)
+            problem = network_problem(cam)
             if problem:
                 add(cam.id, problem)
         elif not cam.host:
