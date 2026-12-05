@@ -138,6 +138,10 @@ class Daemon:
         self.overlap: dict[str, OverlapReport] = {}
         self.overlap_checked: dict[str, float] = {}
         self.route_unsafe: dict[str, str] = {}
+        # Cameras taken down for the network they were on, with what it overlapped: the
+        # repair says so until the camera's network is checked again and passes, or Home
+        # Assistant is back on its Wi-Fi (taking the Wi-Fi down ends the overlap itself).
+        self.taken_down: dict[str, dict[str, Any]] = {}
         self.last_purge: dict[str, Any] | None = None
         self._tasks: list[asyncio.Task[None]] = []
         self._background: set[asyncio.Task[None]] = set()
@@ -581,7 +585,13 @@ class Daemon:
         }
         try:
             net = self.network_for(cam)
+            report = self.overlap_report(cam)
         except ConfigError:
+            return out
+        if report.blocked:
+            # Never hand out a profile the network check refuses: typed in by hand, it
+            # would put Home Assistant on a network that overlaps one it is on.
+            out["refused"] = report.message()
             return out
         out.update(address=net.static_address, subnet=str(net.network), camera=str(net.camera))
         return out
@@ -621,6 +631,8 @@ class Daemon:
 
     def set_join_result(self, camera_id: str, state: str, reason: str | None) -> None:
         self.joins[camera_id] = {"state": state, "reason": reason, "ts": time.time()}
+        if state == "joined":  # on its Wi-Fi again: the live check speaks for it now
+            self.taken_down.pop(camera_id, None)
 
     def join_status(self, cam: CameraOptions) -> dict[str, Any]:
         join = dict(self.joins.get(cam.id) or {"state": "idle", "reason": None, "ts": None})
@@ -720,10 +732,15 @@ class Daemon:
             on_it = self.network.joined_to(cam.interface, cam.ssid) or (
                 cam.enabled and bool(self.network.link_matches(cam))  # SSID not reported
             )
+            conflicts = self.live_conflicts(cam)
             if route_ok is False and on_it:
                 unsafe[cam.id] = "default_route_moved"
-            elif self.live_conflicts(cam):
+            elif conflicts:
                 unsafe[cam.id] = "subnet_overlap"
+                self.taken_down[cam.id] = {
+                    "subnet": ", ".join(str(net) for net in self.live_networks(cam)),
+                    "conflicts": conflicts,
+                }
         if unsafe != self.route_unsafe:
             self.route_unsafe.clear()
             self.route_unsafe.update(unsafe)
@@ -876,6 +893,8 @@ class Daemon:
         previous = self.overlap.get(camera_id)
         self.overlap[camera_id] = report
         self.overlap_checked[camera_id] = time.time()
+        if not report.blocked and self.route_unsafe.get(camera_id) != "subnet_overlap":
+            self.taken_down.pop(camera_id, None)  # checked again and clear: the repair goes
         if previous is None or previous.result != report.result:
             if report.blocked:
                 _LOGGER.warning("%s: %s", cam.id, report.message())
@@ -974,15 +993,11 @@ class Daemon:
         for cam_id, why in self.route_unsafe.items():
             if why == "default_route_moved":
                 add("default_route_changed", cam_id, reason=why)
-            elif cam_id not in overlapping and (cam := self.options.camera(cam_id)) is not None:
-                # Taken down for the network it is on, which no report covers (a paused
+        for cam_id, clash in self.taken_down.items():
+            if cam_id not in overlapping and self.options.camera(cam_id) is not None:
+                # Taken down for the network it was on, which no report covers (a paused
                 # camera, or one whose options moved on): the repair still names the clash.
-                add(
-                    "subnet_overlap",
-                    cam_id,
-                    subnet=", ".join(str(net) for net in self.live_networks(cam)),
-                    conflicts=self.live_conflicts(cam),
-                )
+                add("subnet_overlap", cam_id, **clash)
         for cam_id, worker in self.workers.items():
             status = worker.status
             if status.restore_pending and status.sync_status in ("idle", "error"):

@@ -635,7 +635,10 @@ async function wizard(existing) {
       const html = await detect(st.host);
       return done(html || `<div class="card notice info">Saved. The camera did not answer yet; it is picked up as soon as it is reachable.</div>`);
     }
-    const manual = (p, why) => `<div class="card notice" style="margin:12px 0 0"><b>Join the camera's Wi-Fi in Home Assistant</b>${why ? `<div class="muted">${why}</div>` : ""}
+    // The app leaves the address out, and says why, when the network check refuses the
+    // camera's network: typed in by hand, that profile would overlap a network Home Assistant is on.
+    const manual = (p, why) => p.refused ? `<div class="card notice bad" style="margin:12px 0 0"><b>Not joined: this camera's network is not supported.</b> ${esc(p.refused)}</div>`
+      : `<div class="card notice" style="margin:12px 0 0"><b>Join the camera's Wi-Fi in Home Assistant</b>${why ? `<div class="muted">${why}</div>` : ""}
       <p>Open <a href="/config/network" target="_top">Settings › System › Network</a>, choose <b>${esc(p.interface)}</b>, then:</p>
       <table class="kv">${[["Wi-Fi mode", "Infrastructure"], ["SSID", p.ssid], ["Security", "WPA-PSK, with the camera password you entered"],
         ["IPv4", `Static · ${p.address || "?"}`], ["Gateway", "none"], ["DNS servers", "none"], ["IPv6", "Disabled"]]
@@ -657,12 +660,16 @@ async function wizard(existing) {
       else if (j.state === "requested") html = `<p class="muted"><span class="spinner"></span> Asking Home Assistant to join <b>${esc(j.profile.ssid)}</b> on ${esc(j.profile.interface)}…</p>`;
       else if (j.state === "joined") html = `<p><span class="badge ok">joined</span> Home Assistant joined <b>${esc(j.profile.ssid)}</b>.</p>${waiting}${ifState}${slow}`;
       else if (j.state === "failed") {
-        // A wrong password or a camera out of range is fixed here, not by typing the profile by hand.
+        // A wrong password or a camera out of range is fixed here, not by typing the profile by hand;
+        // a network the check refused is never offered by hand at all (it is fixed in Details).
         const fixable = ["wrong_password", "not_in_range"].includes(j.reason);
+        const refused = /^(subnet_overlap|network_unknown)\b/.test(j.reason || "");
+        const back = fixable ? (j.reason === "wrong_password" ? "Change the password" : "Check the SSID")
+          : j.reason?.startsWith("subnet_overlap") ? "Change the camera's network" : "";
         html = `<div class="card notice bad"><b>Could not join.</b> ${joinReason(j.reason)}</div>
-          <div class="actions">${fixable ? `<button id="w-back">${j.reason === "wrong_password" ? "Change the password" : "Check the SSID"}</button>` : ""}<button id="w-retry">Try again</button></div>${fixable ? "" : manual(j.profile)}`;
+          <div class="actions">${back ? `<button id="w-back">${back}</button>` : ""}<button id="w-retry">Try again</button></div>${fixable || refused ? "" : manual(j.profile)}`;
       }
-      else if (j.state === "manual") html = manual(j.profile, joinReason(j.reason)) + waiting + ifState + slow;
+      else if (j.state === "manual") html = manual(j.profile, joinReason(j.reason)) + (j.profile.refused ? "" : waiting + ifState + slow);
       if (j.camera_connected) {
         const det = await detect(st.host || j.profile.camera || "");
         return done(det || `<p><span class="badge ok">connected</span> The camera answers.</p>`);

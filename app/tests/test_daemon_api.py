@@ -632,6 +632,50 @@ async def test_a_live_overlap_says_why_the_wifi_was_taken_down(stack: Stack) -> 
     }  # fmt: skip
 
 
+async def test_the_repair_outlasts_the_kill_switch(stack: Stack) -> None:
+    """Taking the Wi-Fi down ends the live overlap, not the explanation: the repair stays
+    until the camera's network is checked again and passes."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    await stack.daemon.update_raw_options(lambda raw: raw["cameras"][-1].update({"enabled": False}))
+    on_wifi(stack, "192.168.200.10/24", "CAM", "192.168.200.254/24")
+    stack.daemon._check_route_safety()
+
+    def repair() -> dict[str, Any] | None:
+        return next((i for i in stack.daemon.issues() if i["key"] == "subnet_overlap"), None)
+
+    # The integration took the interface down; the next network read shows it off.
+    home_network(stack, "192.168.200.10/24")
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {}
+    kept = repair()
+    assert kept is not None and kept["placeholders"]["conflicts"] == [
+        "192.168.200.0/24 (home network)"
+    ]
+    # Checked again while it still overlaps (the repair's Submit): still there.
+    assert (await stack.post("/api/v1/cameras/hot/overlap", {}))[1]["blocked"]
+    assert repair() is not None
+    # The home network moved off the camera's range: checked again, it passes and goes.
+    home_network(stack, "10.0.0.2/24")
+    assert not (await stack.post("/api/v1/cameras/hot/overlap", {}))[1]["blocked"]
+    assert repair() is None
+
+
+async def test_a_refused_network_is_never_offered_as_a_profile(stack: Stack) -> None:
+    """Typed in by hand, the profile would put Home Assistant on a network that overlaps
+    one it is on: the panel gets the refusal instead of the address."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    home_network(stack, "192.168.200.10/24")  # the home network moved onto its range
+    cam = stack.daemon.options.camera("hot")
+    assert cam is not None
+    profile = stack.daemon.join_profile(cam)
+    assert "address" not in profile and "subnet" not in profile
+    assert profile["refused"].startswith("The camera's network 192.168.200.0/24 overlaps")
+    assert profile["interface"] == "wlan0" and profile["ssid"] == "CAM"
+    home_network(stack, "10.0.0.2/24")
+    profile = stack.daemon.join_profile(cam)
+    assert profile["address"] == "192.168.200.254/24" and "refused" not in profile
+
+
 async def test_the_kill_switch_waits_for_the_link_to_be_up(stack: Stack) -> None:
     """Still authenticating, the adapter's addresses are not in use: nothing to take down."""
     await stack.daemon.update_raw_options(at("192.168.200.1"))

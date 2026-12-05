@@ -262,6 +262,30 @@ async function waitFor(fn, what, timeout = 30000) {
     const stored = await page.evaluate(async () => (await (await fetch("api/v1/cameras/hotspot_cam")).json()).options);
     assert.equal(stored.ssid, "CARDV-5678");
     assert.equal(stored.wifi_password, "********", "the password was kept, not cleared");
+
+    // A camera whose network the check refuses is never offered the by-hand steps: typed in,
+    // that profile would put Home Assistant on a network that overlaps one it is on.
+    const refusal = "The camera's network 127.0.0.0/24 overlaps 127.0.0.0/8 (home network).";
+    const paired = async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, integration: { ...(body.integration || {}), connected: true, matches: true } } });
+    };
+    const refusedJoin = (route) => route.fulfill({ json: route.request().method() === "POST" ? { state: "requested", reason: null }
+      : { state: "failed", reason: "subnet_overlap: " + refusal, camera_connected: false, interface: null, profile: { interface: "wlan9", ssid: "CARDV-5678", refused: refusal } } });
+    await page.route("**/api/v1/info", paired);
+    await page.route("**/api/v1/cameras/hotspot_cam/join", refusedJoin);
+    await hot.locator(".menu-btn").click();
+    await hot.locator(".menu button[data-act=edit]").click();
+    await page.click("#w-next");
+    await page.click("#w-next");
+    await waitFor(async () => /Could not join/.test(await page.locator("#w-connect").innerText()), "the refused join");
+    assert.match(await page.locator("#w-connect").innerText(), /overlaps 127\.0\.0\.0\/8 \(home network\)/);
+    assert.equal(await page.locator("#w-connect table.kv").count(), 0, "no by-hand profile for a refused network");
+    assert.equal(await page.locator("#w-back").innerText(), "Change the camera's network");
+    await page.unroute("**/api/v1/cameras/hotspot_cam/join", refusedJoin);
+    await page.unroute("**/api/v1/info", paired);
+    await page.click("dialog#wizard .dlg-close");
     await shot("cameras");
 
     // A camera's detail view: status and its recent syncs.
