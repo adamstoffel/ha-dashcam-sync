@@ -12,7 +12,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
-_STATIC_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+/\d+$")
 
 SyncMode = Literal["events_only", "events_first", "everything"]
 
@@ -29,10 +28,11 @@ class CameraOptions(BaseModel):
     ssid: str | None = None
     wifi_password: str | None = None
     ipv4: Literal["auto", "static"] | None = None
+    # A hotspot camera's own network (empty: the /24 around the camera's address).
+    # It must not overlap any network Home Assistant is on.
+    subnet: str | None = None
+    # Home Assistant's address on that network (empty: picked from the top of it).
     static_address: str | None = None
-    # How Home Assistant takes an address on a hotspot camera's network:
-    # auto (small block, else point-to-point), block, or point_to_point.
-    addressing: Literal["auto", "block", "point_to_point"] | None = None
     host: str | None = None
     driver: Literal["auto", "novatek", "viidure_app", "http_index"] = "auto"
     enabled: bool = True
@@ -45,7 +45,7 @@ class CameraOptions(BaseModel):
             raise ValueError("id must match ^[a-z0-9_]{1,32}$")
         return value
 
-    @field_validator("interface", "ssid", "wifi_password", "static_address", "host")
+    @field_validator("interface", "ssid", "wifi_password", "subnet", "static_address", "host")
     @classmethod
     def _empty_to_none(cls, value: str | None) -> str | None:
         if value is None or value.strip() == "":
@@ -57,8 +57,15 @@ class CameraOptions(BaseModel):
         return self.name or self.id
 
     @property
-    def effective_addressing(self) -> Literal["auto", "block", "point_to_point"]:
-        return self.addressing or "auto"
+    def camera_ip(self) -> str | None:
+        """The camera's address when ``host`` is an IPv4 address (with or without a port)."""
+        if not self.host:
+            return None
+        text = self.host.rsplit(":", 1)[0] if self.host.count(":") == 1 else self.host
+        try:
+            return str(ipaddress.IPv4Address(text))
+        except ValueError:
+            return None
 
     @property
     def effective_ipv4(self) -> Literal["auto", "static"]:
@@ -179,6 +186,26 @@ def load_options(path: Path) -> tuple[AppOptions, dict[str, str]]:
     return parse_options(raw), invalid_camera_entries(raw)
 
 
+def _network_problem(cam: CameraOptions) -> str | None:
+    """Why a hotspot camera's subnet and addresses do not fit together, if they do not."""
+    from .errors import ConfigError
+    from .netblock import camera_network, parse_host_address, parse_subnet
+
+    try:
+        if cam.camera_ip:
+            camera_network(cam.camera_ip, cam.subnet, cam.static_address)
+        else:  # the camera's address is detected later: check what is set
+            if cam.subnet:
+                network = parse_subnet(cam.subnet)
+                if cam.static_address and parse_host_address(cam.static_address) not in network:
+                    return f"Home Assistant's address {cam.static_address} is outside {network}"
+            elif cam.static_address:
+                parse_host_address(cam.static_address)
+    except ConfigError as err:
+        return str(err)
+    return None
+
+
 def validate_cameras(
     options: AppOptions,
     *,
@@ -214,15 +241,9 @@ def validate_cameras(
                     add(cam.id, "interface_in_use")
                 else:
                     hotspot_by_interface[cam.interface] = cam.id
-            if cam.effective_ipv4 == "static":
-                if cam.static_address:
-                    if not _STATIC_RE.match(cam.static_address):
-                        add(cam.id, "static_address_invalid")
-                    else:
-                        try:
-                            ipaddress.ip_interface(cam.static_address)
-                        except ValueError:
-                            add(cam.id, "static_address_invalid")
+            problem = _network_problem(cam)
+            if problem:
+                add(cam.id, problem)
         elif not cam.host:
             add(cam.id, "lan_needs_host")
 

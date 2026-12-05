@@ -260,8 +260,8 @@ async def test_wifi_applies_the_profile(
         result = await start_wifi(hass, loaded)
         assert result["step_id"] == "wifi_apply" and result["type"] is FlowResultType.FORM
         placeholders = result["description_placeholders"]
-        assert placeholders["ssid"] == "CAMWIFI" and placeholders["address"] == "192.168.1.253"
-        assert placeholders["prefix"] == "30" and placeholders["block"] == "192.168.1.252/30"
+        assert placeholders["ssid"] == "CAMWIFI" and placeholders["address"] == "192.168.200.254"
+        assert placeholders["prefix"] == "24" and placeholders["subnet"] == "192.168.200.0/24"
         result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     profile = apply.call_args.args[1]
@@ -269,24 +269,23 @@ async def test_wifi_applies_the_profile(
     assert fake_api.calls_named("overlap")  # the check ran before anything was connected
 
 
-@pytest.mark.parametrize(
-    ("result_key", "error"),
-    [
-        ("device_in_block", "overlap_device_in_block"),
-        ("address_in_use", "overlap_address_in_use"),
-        ("camera_collides", "overlap_camera_collides"),
-    ],
-)
-async def test_wifi_never_connects_when_the_block_is_blocked(
-    hass: HomeAssistant, fake_api: FakeApi, loaded: MockConfigEntry, result_key: str, error: str
+async def test_wifi_never_joins_a_camera_network_that_overlaps_home(
+    hass: HomeAssistant, fake_api: FakeApi, loaded: MockConfigEntry
 ) -> None:
-    fake_api.overlap = {"result": result_key, "blocked": True, "conflicts": ["192.168.1.255"]}
+    fake_api.overlap = {"result": "subnet_overlap", "blocked": True,
+                        "conflicts": ["192.168.0.0/24 (home network)", "172.30.32.0/23 (app network)"]}  # fmt: skip
     with patch(
         "custom_components.dashcam_sync.config_flow.async_apply_profile", new=AsyncMock()
     ) as apply:
         result = await start_wifi(hass, loaded)
-        assert result["type"] is FlowResultType.FORM and result["errors"] == {"base": error}
-        assert result["description_placeholders"]["conflicts"] == "192.168.1.255"
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "subnet_overlap"}
+        placeholders = result["description_placeholders"]
+        assert (
+            placeholders["conflicts"]
+            == "192.168.0.0/24 (home network), 172.30.32.0/23 (app network)"
+        )
+        assert placeholders["subnet"] == "192.168.200.0/24"
     apply.assert_not_called()
 
 
@@ -307,7 +306,7 @@ async def test_wifi_falls_back_to_manual_steps(
     ):
         result = await start_wifi(hass, loaded)
     assert result["step_id"] == "wifi_manual"
-    assert result["description_placeholders"]["address"] == "192.168.1.253"
+    assert result["description_placeholders"]["address"] == "192.168.200.254"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
 

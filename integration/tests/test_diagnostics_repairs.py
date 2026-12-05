@@ -25,7 +25,7 @@ from .conftest import RELEASE, FakeApi, setup_entry
 ISSUES = [
     {"key": "camera_playback_mode", "camera": "family_car", "placeholders": {}},
     {"key": "subnet_overlap", "camera": "family_car",
-     "placeholders": {"result": "device_in_block", "conflicts": ["192.168.1.255"], "block": "192.168.1.252 to 192.168.1.255"}},
+     "placeholders": {"subnet": "192.168.0.0/24", "conflicts": ["192.168.0.0/24 (home network)"]}},
     {"key": "default_route_changed", "camera": "family_car", "placeholders": {"reason": "default_route_moved"}},
     {"key": "storage_low", "camera": None, "placeholders": {"target": "local", "free_percent": 4.5}},
     {"key": "unsupported_camera", "camera": "family_car", "placeholders": {}},
@@ -84,7 +84,8 @@ async def test_app_issues_become_repair_issues_and_clear(
     assert expected <= {i.issue_id for i in registry.issues.values() if i.domain == DOMAIN}
     overlap = registry.async_get_issue(DOMAIN, "subnet_overlap_family_car")
     assert overlap.is_fixable and overlap.severity == ir.IssueSeverity.ERROR
-    assert overlap.translation_placeholders["conflicts"] == "192.168.1.255"
+    assert overlap.translation_placeholders["conflicts"] == "192.168.0.0/24 (home network)"
+    assert overlap.translation_placeholders["subnet"] == "192.168.0.0/24"
     assert registry.async_get_issue(DOMAIN, "unsupported_camera_family_car").is_fixable is False
     assert (
         registry.async_get_issue(DOMAIN, "storage_low_hub").translation_placeholders["free_percent"]
@@ -189,10 +190,10 @@ async def test_fix_restore(hass: HomeAssistant, loaded: MockConfigEntry, fake_ap
 async def test_fix_overlap_recheck(
     hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
 ) -> None:
-    fake_api.overlap = {"result": "device_in_block", "blocked": True, "conflicts": []}
+    fake_api.overlap = {"result": "subnet_overlap", "blocked": True, "conflicts": []}
     result = await run_flow(hass, loaded, "subnet_overlap", "family_car")
     assert result["type"] is FlowResultType.FORM and result["errors"] == {"base": "still_blocked"}
-    fake_api.overlap = {"result": "overlap_block_free", "blocked": False, "conflicts": []}
+    fake_api.overlap = {"result": "no_overlap", "blocked": False, "conflicts": []}
     result = await run_flow(hass, loaded, "subnet_overlap", "family_car")
     assert result["type"] is FlowResultType.CREATE_ENTRY
 

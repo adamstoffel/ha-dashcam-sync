@@ -146,34 +146,65 @@ def test_ci_runs_on_main_and_pull_requests() -> None:
     assert "push:\n    branches: [main]" in ci and "pull_request:" in ci
 
 
-def test_a_version_bump_on_main_releases_itself() -> None:
-    """auto-release.yml decides; release.yml does the work, for a tag or when called."""
+def test_releases_only_run_by_hand() -> None:
+    """Nothing releases on a push, a tag or a merge: only Run workflow, on main."""
     wf = SCRIPTS.parent / ".github/workflows"
-    auto, release = (wf / "auto-release.yml").read_text(), (wf / "release.yml").read_text()
-    assert "push:\n    branches: [main]" in auto
-    assert "git ls-remote --exit-code --tags origin" in auto  # an existing tag: nothing to do
-    assert '[ "$status" -ne 2 ]' in auto  # a failed lookup stops; only "no such tag" goes on
-    assert "concurrency:" not in auto  # one pending run per group would drop a version
-    assert "group: release-${{ inputs.tag || github.ref_name }}" in release
+    assert not (wf / "auto-release.yml").exists()
+    release = (wf / "release.yml").read_text()
+    triggers = release[release.index("\non:\n") : release.index("\nconcurrency:")]
+    assert "workflow_dispatch:" in triggers
+    for other in ("push:", "tags:", "workflow_call:", "schedule:", "pull_request"):
+        assert other not in triggers, other
+    for name in (p.name for p in wf.glob("*.yml")):
+        if name != "release.yml":
+            assert "workflows/release.yml" not in (wf / name).read_text(), name
+    assert "if: github.ref != 'refs/heads/main'" in release  # a run on a branch stops
+    assert "group: release\n  cancel-in-progress: false" in release
     assert "is already released" in release and "already points at another commit" in release
     assert '*"HTTP 404"*) ;;' in release  # only "no such release" goes on; other failures stop
-    assert "check_versions.py" in auto and "check_hardware_gate.py" in auto
-    assert "uses: ./.github/workflows/release.yml" in auto and "tag: ${{ needs.plan.outputs.tag }}" in auto
-    assert 'tags: ["v*"]' in release and "workflow_call:" in release  # by hand or called
-    assert "TAG: ${{ inputs.tag || github.ref_name }}" in release
+    assert 'check_versions.py "$TAG"' in release and 'check_hardware_gate.py "$TAG"' in release
+    assert "WANTED: ${{ inputs.version }}" in release  # the input reaches the shell as data
+    assert "${{ inputs." not in release.replace("WANTED: ${{ inputs.version }}", "")
+    assert "github.ref_name" not in release
+    assert "TAG: ${{ needs.gates.outputs.tag }}" in release
     assert "tag_name: ${{ env.TAG }}" in release  # the release creates the tag last
-    assert "github.ref_name" not in release.replace("inputs.tag || github.ref_name", "")
-    assert "if: github.ref == 'refs/heads/main'" in auto  # a manual run elsewhere does nothing
     # A release's CI is never cancelled by a later push to main.
     ci = (wf / "ci.yml").read_text()
     assert "with:\n      release: true" in release
-    # The app store sees the new version only after the images and the release exist.
-    assert "needs: github-release" in release and "--set-store" in release
-    assert "secrets.RELEASE_DEPLOY_KEY" in release and "git push origin HEAD:main" in release
-    # A called workflow gets only the secrets passed to it.
-    assert "secrets:\n      RELEASE_DEPLOY_KEY:\n        required: false" in release
-    assert "RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}" in auto
     assert "cancel-in-progress: ${{ !inputs.release }}" in ci
+    # The app store sees the new version only after the images and the release exist.
+    assert "needs: [gates, github-release]" in release and "--set-store" in release
+    assert "secrets.RELEASE_DEPLOY_KEY" in release and "git push origin HEAD:main" in release
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [("", "v2026.12.0b1"), ("2026.12.0b1", "v2026.12.0b1"), ("v2026.12.0b1", "v2026.12.0b1")],
+)
+def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str) -> None:
+    """The gate's shell, run as the workflow runs it."""
+    import subprocess
+
+    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
+    step = release[release.index("      - id: tag") :]
+    script = step[step.index("        run: |\n") + len("        run: |\n") : step.index("      - run: python")]
+    script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+    script = script.replace(
+        "$(python -c 'import json;print(json.load(open(\"custom_components/dashcam_sync/manifest.json\"))[\"version\"])')",
+        "2026.12.0b1",
+    )
+    out = subprocess.run(
+        ["bash", "-c", script],
+        env={"WANTED": typed, "GITHUB_OUTPUT": "/dev/stdout", "GITHUB_ENV": "/dev/null", "PATH": "/usr/bin:/bin"},
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert f"tag={expected}" in out.splitlines()
+    bad = subprocess.run(
+        ["bash", "-c", script],
+        env={"WANTED": "2026.12.0b1\nOTHER=1", "GITHUB_OUTPUT": "/dev/null", "GITHUB_ENV": "/dev/null", "PATH": "/usr/bin:/bin"},
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert bad.returncode == 1 and "is not a version" in bad.stdout
 
 
 def _fake_ha(tmp_path: Path) -> Path:

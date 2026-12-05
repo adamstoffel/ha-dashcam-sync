@@ -284,39 +284,37 @@ async def camera_delete(request: web.Request) -> web.Response:
 
 
 async def camera_wifi(request: web.Request) -> web.Response:
-    """Hotspot credentials and the address block, for the integration only."""
+    """Hotspot credentials and the camera's network, for the integration only."""
     d, cam = _camera(request)
     if not request.app[SECRETS]:
         return _error(403, "credentials are only served on the token API")
     if cam.connection != "hotspot":
         return _error(400, "not a hotspot camera")
-    block = d.block_for(cam)
+    net = d.network_for(cam)
     return web.json_response(
         {
             "interface": cam.interface,
             "ssid": cam.ssid,
             "password": cam.wifi_password,
-            "static_address": block.static_address,
-            "block": str(block.network),
-            "camera": str(block.camera),
-            "gateway": block.gateway,
-            "mode": block.mode,
+            "static_address": net.static_address,
+            "subnet": str(net.network),
+            "camera": str(net.camera),
+            # No gateway and no DNS: the default route and name resolution stay at home.
+            "gateway": None,
             "ipv4": cam.effective_ipv4,
         }
     )
 
 
 async def camera_overlap(request: web.Request) -> web.Response:
+    """Check the camera's network against the home network now.
+
+    An older integration sends ``known_device_ips`` and ``probe``: nothing is probed
+    any more (only networks are compared), so the body is read and ignored.
+    """
     d, cam = _camera(request)
-    body = await _json(request)
-    known = body.get("known_device_ips")
-    if known is not None and not isinstance(known, list):
-        return _error(400, "known_device_ips must be a list")
-    report = await d.run_overlap_check(
-        cam.id,
-        known_device_ips=[str(x) for x in known] if known is not None else None,
-        probe=bool(body.get("probe", True)),
-    )
+    await _json(request)
+    report = await d.run_overlap_check(cam.id)
     return web.json_response(report.as_dict())
 
 
@@ -324,7 +322,7 @@ async def camera_overlap_get(request: web.Request) -> web.Response:
     d, cam = _camera(request)
     report = d.overlap.get(cam.id)
     if report is None:
-        report = await d.run_overlap_check(cam.id, probe=False)
+        report = await d.run_overlap_check(cam.id)
     return web.json_response(report.as_dict())
 
 
@@ -717,25 +715,17 @@ async def wizard_probe(request: web.Request) -> web.Response:
 
 
 async def wizard_block(request: web.Request) -> web.Response:
+    """Preview a camera's network in the wizard: Home Assistant's address and the check."""
     d = _daemon(request)
     body = await _json(request)
-    ip = str(body.get("camera_ip") or "")
-    from .netblock import compute_block
+    from .netblock import camera_network, check_overlap
 
-    block = compute_block(ip)
-    homes = d.network.home_networks({c.interface for c in d.options.cameras if c.interface})
-    return web.json_response(
-        {
-            "camera": str(block.camera),
-            "block": str(block.network),
-            "first": str(block.first),
-            "last": str(block.last),
-            "home_address": str(block.host),
-            "static_address": block.static_address,
-            "home_networks": [str(n) for n in homes],
-            "overlaps_home_network": any(block.network.overlaps(n) for n in homes),
-        }
+    net = camera_network(
+        str(body.get("camera_ip") or ""),
+        str(body.get("subnet") or "") or None,
+        str(body.get("static_address") or "") or None,
     )
+    return web.json_response(check_overlap(net, d.home_networks()).as_dict())
 
 
 async def wizard_storage_test(request: web.Request) -> web.Response:
@@ -827,24 +817,16 @@ async def wizard_save_camera(request: web.Request) -> web.Response:
     if cam.host:
         await _camera_host(d, cam.host)
     entry = {k: v for k, v in cam.model_dump().items() if v is not None}
-    if (
-        existing is not None
-        and existing.effective_addressing != cam.effective_addressing
-        and cam.static_address == existing.static_address
-    ):
-        # The address was picked for the old shape: let the new one pick its own.
-        entry.pop("static_address", None)
-    if (
-        cam.connection == "hotspot"
-        and not entry.get("static_address")
-        and cam.ipv4 != "auto"
-        and cam.effective_addressing == "block"
-    ):
-        ip = d.camera_ip(cam)
-        if ip:
-            from .netblock import compute_block
+    if cam.connection == "hotspot":
+        # Only a camera on a network of its own is supported: refuse one that overlaps
+        # a network Home Assistant is on, and say which, before anything is saved.
+        from .netblock import check_overlap
 
-            entry["static_address"] = compute_block(ip).static_address
+        ip = cam.camera_ip  # a camera found by detection later is checked then
+        if ip:
+            report = check_overlap(d.network_for(cam, ip), d.home_networks())
+            if report.blocked:
+                return _error(400, report.message())
 
     def mutate(raw: dict[str, Any]) -> None:
         cams = raw.setdefault("cameras", [])

@@ -56,7 +56,8 @@ async def test_a_join_request_joins_and_reports_back(
     ):
         assert await join(hass, fake_api) == ("family_car", "joined", None)
     profile = apply.await_args.args[1]
-    assert profile.ssid == "CAMWIFI" and profile.address == "192.168.1.253" and profile.prefix == 30
+    assert profile.ssid == "CAMWIFI" and profile.address == "192.168.200.254"
+    assert profile.prefix == 24 and profile.subnet == "192.168.200.0/24"
 
 
 @pytest.mark.parametrize(
@@ -65,7 +66,7 @@ async def test_a_join_request_joins_and_reports_back(
         ({"list": WifiUnavailable("no client")}, "manual", "no client"),
         ({"apply": WifiUnavailable("refused")}, "manual", "refused"),
         ({"list": []}, "failed", "no_adapter"),
-        ({"blocked": True}, "failed", "device_in_block"),
+        ({"blocked": True}, "failed", "subnet_overlap: The camera's network 192.168.0.0/24"),
         ({"app_down": True}, "failed", "app_unavailable"),
     ],
 )
@@ -78,7 +79,9 @@ async def test_every_join_outcome_is_reported(
     reason_part: str,
 ) -> None:
     if setup.get("blocked"):
-        fake_api.overlap = {**fake_api.overlap, "blocked": True, "result": "device_in_block"}
+        fake_api.overlap = {"result": "subnet_overlap", "blocked": True, "subnet": "192.168.0.0/24",
+                            "conflicts": ["192.168.0.0/24 (home network)"],
+                            "message": "The camera's network 192.168.0.0/24 overlaps 192.168.0.0/24 (home network)."}  # fmt: skip
     real_wifi = fake_api.async_wifi
     if setup.get("app_down"):
 
@@ -151,27 +154,24 @@ async def test_scan_requests_with_bad_values_are_ignored(
     assert fake_api.calls_named("scan_result") == []
 
 
-async def test_the_join_applies_the_address_the_check_just_picked(
+async def test_a_camera_network_that_overlaps_home_is_never_joined(
     hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
 ) -> None:
-    """The check runs first: when it switches to point-to-point, the join uses that."""
-    real_overlap = fake_api.async_overlap
-
-    async def picks_point_to_point(camera: str, known: list[str], probe: bool = True) -> dict:
-        fake_api.wifi = {**fake_api.wifi, "static_address": "192.168.1.200/32",
-                         "gateway": "192.168.1.254", "mode": "point_to_point"}  # fmt: skip
-        return await real_overlap(camera, known, probe)
-
-    fake_api.async_overlap = picks_point_to_point  # type: ignore[method-assign]
+    """The app's message, which names the clashing networks, is the reason."""
+    fake_api.overlap = {"result": "subnet_overlap", "blocked": True, "subnet": "192.168.0.0/24",
+                       "conflicts": ["192.168.0.0/24 (home network)"],
+                       "message": "The camera's network 192.168.0.0/24 overlaps 192.168.0.0/24 (home network)."}  # fmt: skip
     apply = AsyncMock()
     with (
         patch(f"{W}.async_list_wifi_interfaces", return_value=ADAPTER),
         patch(f"{W}.async_apply_profile", apply),
     ):
-        assert await join(hass, fake_api) == ("family_car", "joined", None)
-    profile = apply.await_args.args[1]
-    assert profile.address == "192.168.1.200" and profile.prefix == 32
-    assert profile.gateway == "192.168.1.254"
+        camera, state, reason = await join(hass, fake_api)
+    assert (camera, state) == ("family_car", "failed")
+    assert reason == (
+        "subnet_overlap: The camera's network 192.168.0.0/24 overlaps 192.168.0.0/24 (home network)."
+    )
+    apply.assert_not_awaited()
 
 
 async def test_joins_for_one_camera_never_overlap(

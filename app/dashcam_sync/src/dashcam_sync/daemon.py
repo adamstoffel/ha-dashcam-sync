@@ -29,14 +29,7 @@ from .engine import CameraWorker, SyncContext, Timing
 from .errors import ConfigError
 from .events import EventBus
 from .migrate import Migration, MigrationPlan, plan_migration
-from .netblock import (
-    CameraBlock,
-    OverlapReport,
-    block_from_static,
-    choose_block,
-    compute_block,
-    tcp_probe,
-)
+from .netblock import CameraNetwork, OverlapReport, camera_network, check_overlap
 from .network import NetworkMonitor, camera_reachable
 from .options import (
     AppOptions,
@@ -67,7 +60,7 @@ SCAN_TIMEOUT = 25.0  # seconds to wait for Home Assistant to answer a Wi-Fi scan
 
 NETWORK_POLL = 15.0
 NETWORK_POLL_JOINED = 5.0
-OVERLAP_RECHECK = 6 * 3600.0
+OVERLAP_RECHECK = 60.0  # seconds; the check only compares networks
 SHIP_INTERVAL = 60.0
 NETWORK_OFFLINE_REPAIR_AFTER = 3600.0
 OPTIONS_POLL = 2.0
@@ -135,7 +128,6 @@ class Daemon:
         self.supervisor: SupervisorClient | None = None
         self.installed_version: str = __version__
         self.store: OptionsStore | None = None
-        self.known_device_ips: list[str] = []
         self.overlap: dict[str, OverlapReport] = {}
         self.overlap_checked: dict[str, float] = {}
         self.route_unsafe: dict[str, str] = {}
@@ -498,7 +490,7 @@ class Daemon:
         reasons = list(self.validation.get(camera_id, []))
         report = self.overlap.get(camera_id)
         if report is not None and report.blocked:
-            reasons.append(f"overlap_{report.result}")
+            reasons.append("subnet_overlap")
         if camera_id in self.route_unsafe:
             reasons.append("default_route_changed")
         return reasons
@@ -575,20 +567,13 @@ class Daemon:
             "ipv4": cam.effective_ipv4,
             "gateway": None,
             "dns": None,
-            "mode": "block",
             "ipv6": "disabled",
         }
         try:
-            block = self.block_for(cam)
+            net = self.network_for(cam)
         except ConfigError:
             return out
-        out.update(
-            address=block.static_address,
-            block=str(block.network),
-            camera=str(block.camera),
-            gateway=block.gateway,
-            mode=block.mode,
-        )
+        out.update(address=net.static_address, subnet=str(net.network), camera=str(net.camera))
         return out
 
     def request_join(self, cam: CameraOptions) -> dict[str, Any]:
@@ -725,6 +710,11 @@ class Daemon:
         return await self.network.router_answers()
 
     async def _overlap_loop(self) -> None:
+        """Keep every hotspot camera's network checked against the home network.
+
+        The check is a comparison of networks (nothing is probed), so it runs often:
+        a home network that changes, or a camera subnet edited by hand, shows soon.
+        """
         while True:
             for cam in self.options.cameras:
                 if not cam.enabled or cam.connection != "hotspot":
@@ -732,8 +722,6 @@ class Daemon:
                 last = self.overlap_checked.get(cam.id, 0.0)
                 if time.time() - last < OVERLAP_RECHECK:
                     continue
-                if self.network.link_matches(cam):
-                    continue  # the car is here: probing Ethernet would hit the camera
                 try:
                     await self.run_overlap_check(cam.id)
                 except ConfigError as err:
@@ -755,80 +743,35 @@ class Daemon:
         hosts = candidate_hosts(None)
         return hosts[0] if hosts else None
 
-    def block_for(self, cam: CameraOptions, camera_ip: str | None = None) -> CameraBlock:
+    def network_for(self, cam: CameraOptions, camera_ip: str | None = None) -> CameraNetwork:
+        """The camera's network and Home Assistant's address on it, from the options."""
         ip = camera_ip or self.camera_ip(cam)
         if not ip:
             raise ConfigError("the camera's address is not known yet")
-        if cam.static_address:
-            return block_from_static(
-                cam.static_address,
-                ip,
-                force_point_to_point=cam.effective_addressing == "point_to_point",
-            )
-        if cam.effective_addressing == "point_to_point":
-            raise ConfigError("run the network check to pick Home Assistant's address")
-        return compute_block(ip)
+        return camera_network(ip, cam.subnet, cam.static_address)
 
-    async def run_overlap_check(
-        self,
-        camera_id: str,
-        *,
-        known_device_ips: list[str] | None = None,
-        probe: bool = True,
-    ) -> OverlapReport:
+    def home_networks(self) -> list[Any]:
+        """Networks Home Assistant is on, apart from the cameras' own Wi-Fi interfaces."""
+        return self.network.home_networks(
+            {c.interface for c in self.options.cameras if c.interface}
+        )
+
+    async def run_overlap_check(self, camera_id: str) -> OverlapReport:
+        """Is the camera's network clear of every network Home Assistant uses?"""
         cam = self.options.camera(camera_id)
         if cam is None:
             raise ConfigError(f"unknown camera {camera_id}")
         if cam.connection != "hotspot":
-            raise ConfigError("the address-block check only applies to hotspot cameras")
-        if known_device_ips is not None:
-            self.known_device_ips = known_device_ips
-        ip = self.camera_ip(cam)
-        if not ip:
-            raise ConfigError("the camera's address is not known yet")
-        exclude = {c.interface for c in self.options.cameras if c.interface}
-        homes = self.network.home_networks({i for i in exclude if i})
-        joined = bool(self.network.link_matches(cam))
-        report = await choose_block(
-            ip,
-            homes,
-            addressing=cam.effective_addressing,
-            # While joined, keep what is applied: the probe would only hit the camera.
-            static_address=cam.static_address,
-            known_device_ips=self.known_device_ips,
-            probe=tcp_probe if (probe and not joined) else None,
-        )
-        await self._remember_address(cam, report)
+            raise ConfigError("the network check only applies to hotspot cameras")
+        report = check_overlap(self.network_for(cam), self.home_networks())
         previous = self.overlap.get(camera_id)
         self.overlap[camera_id] = report
         self.overlap_checked[camera_id] = time.time()
         if previous is None or previous.result != report.result:
+            if report.blocked:
+                _LOGGER.warning("%s: %s", cam.id, report.message())
             self.bus.publish("overlap", camera=camera_id, report=report.as_dict())
         return report
-
-    async def _remember_address(self, cam: CameraOptions, report: OverlapReport) -> None:
-        """Store the address ``choose_block`` picked, so the join applies exactly it.
-
-        Only in ``auto`` and only for a free pick; a user's fixed address is never
-        rewritten.
-        """
-        picked = report.block.static_address
-        fixed = cam.effective_addressing != "auto" and cam.static_address
-        if fixed or report.blocked or picked == cam.static_address:
-            return
-        if cam.effective_addressing == "block" and not cam.static_address:
-            return  # computed the same way every time: nothing to remember
-
-        def mutate(raw: dict[str, Any]) -> None:
-            for entry in raw.get("cameras", []):
-                if entry.get("id") == cam.id:
-                    entry["static_address"] = picked
-
-        _LOGGER.info(
-            "%s: Home Assistant's address on the camera network is now %s (%s)",
-            cam.id, picked, report.block.mode,
-        )  # fmt: skip
-        await self.update_raw_options(mutate)
 
     async def _retention_loop(self) -> None:
         while True:
@@ -913,9 +856,8 @@ class Daemon:
                 add(
                     "subnet_overlap",
                     cam_id,
-                    result=report.result,
+                    subnet=report.network.describe(),
                     conflicts=report.conflicts,
-                    block=report.block.describe(),
                 )
         for cam_id, why in self.route_unsafe.items():
             add("default_route_changed", cam_id, reason=why)

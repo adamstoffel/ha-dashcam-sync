@@ -38,7 +38,6 @@ from .wifi import (
     WifiUnavailable,
     async_apply_profile,
     async_list_wifi_interfaces,
-    known_device_ips,
     profile_from_api,
 )
 
@@ -83,13 +82,6 @@ async def _validate(
     if not MIN_API_VERSION <= version <= API_VERSION:
         return None, "incompatible_api"
     return info, None
-
-
-KNOWN_OVERLAP_ERRORS = {"device_in_block", "address_in_use", "camera_collides"}
-
-
-def _overlap_error(result: Any) -> str:
-    return f"overlap_{result}" if result in KNOWN_OVERLAP_ERRORS else "overlap_blocked"
 
 
 class DashcamSyncConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -301,21 +293,21 @@ class DashcamSyncOptionsFlow(OptionsFlow):
     async def async_step_wifi_apply(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Check the address block, then write the Wi-Fi profile through the Supervisor."""
+        """Check the camera's network, then write the Wi-Fi profile through the Supervisor."""
         assert self._camera is not None
         api = self._entry.runtime_data.api
         try:
-            report = await api.async_overlap(self._camera, known_device_ips(self.hass))
+            report = await api.async_overlap(self._camera)
             profile = profile_from_api(await api.async_wifi(self._camera))
         except (DashcamSyncError, KeyError, ValueError):
             return self.async_abort(reason="app_unavailable")
         placeholders = {**profile.as_placeholders(), "camera": self._camera,
                         "conflicts": ", ".join(report.get("conflicts") or []) or "-"}  # fmt: skip
         if report.get("blocked"):
-            # Never connect and hope: a failed check blocks the camera.
+            # A camera network that overlaps one Home Assistant is on is not supported.
             return self.async_show_form(
                 step_id="wifi_apply",
-                errors={"base": _overlap_error(report.get("result"))},
+                errors={"base": "subnet_overlap"},
                 description_placeholders=placeholders,
             )
         try:

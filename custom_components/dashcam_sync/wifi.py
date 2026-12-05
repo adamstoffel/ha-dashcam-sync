@@ -69,9 +69,8 @@ class WifiProfile:
     password: str
     address: str
     prefix: int
-    block: str
-    # Point-to-point only: the camera, so NetworkManager adds a direct route to it.
-    gateway: str | None = None
+    # The camera's network, e.g. 192.168.200.0/24; it never overlaps a home network.
+    subnet: str
 
     def as_placeholders(self) -> dict[str, str]:
         return {
@@ -79,8 +78,7 @@ class WifiProfile:
             "ssid": self.ssid,
             "address": self.address,
             "prefix": str(self.prefix),
-            "block": self.block,
-            "gateway": self.gateway or "empty",
+            "subnet": self.subnet,
         }
 
 
@@ -93,8 +91,7 @@ def profile_from_api(wifi: dict[str, Any]) -> WifiProfile:
         password=str(wifi.get("password") or ""),
         address=str(iface.ip),
         prefix=iface.network.prefixlen,
-        block=str(iface.network),
-        gateway=str(ipaddress.IPv4Address(wifi["gateway"])) if wifi.get("gateway") else None,
+        subnet=str(iface.network),
     )
 
 
@@ -163,13 +160,13 @@ async def async_scan_access_points(hass: HomeAssistant, interface: str) -> list[
 
 
 async def async_apply_profile(hass: HomeAssistant, profile: WifiProfile) -> None:
-    """Join the camera hotspot with the address the app picked.
+    """Join the camera hotspot with Home Assistant's address on the camera's network.
 
     Infrastructure mode, the camera's SSID with a WPA passphrase, a static IPv4
-    address with no DNS servers, and IPv6 disabled. A small block has no
-    gateway. Point-to-point (a /32) names the camera as gateway: that is how
-    NetworkManager gets a direct route to it; the route it adds ranks below the
-    wired one, and the app disconnects the camera if the primary route ever moves.
+    address with no gateway and no DNS servers, and IPv6 disabled: the camera's
+    network gets a route of its own, and the default route and name resolution stay
+    on the home network. The app only allows this for a camera network that overlaps
+    no network Home Assistant is on.
     """
     client = _client(hass)
     try:
@@ -195,7 +192,7 @@ async def async_apply_profile(hass: HomeAssistant, profile: WifiProfile) -> None
         ipv4=IPv4Config(
             method=InterfaceMethod.STATIC,
             address=[ipaddress.IPv4Interface(f"{profile.address}/{profile.prefix}")],
-            gateway=ipaddress.IPv4Address(profile.gateway) if profile.gateway else None,
+            gateway=None,
             nameservers=[],
         ),
         ipv6=IPv6Config(method=InterfaceMethod.DISABLED),
@@ -255,55 +252,26 @@ async def async_announced_wifi_adapters(hass: HomeAssistant) -> list[str]:
     return [a["name"] for a in adapters if a["enabled"] and a["name"].startswith(("wl", "wlan"))]
 
 
-_IP_ATTRS = ("ip", "ip_address", "host", "local_ip")
-
-
-def known_device_ips(hass: HomeAssistant) -> list[str]:
-    """IPv4 addresses Home Assistant knows for other devices.
-
-    Used by the overlap check to name real devices that sit inside the
-    camera's reserved block. Looks at entity attributes and config entries.
-    """
-    found: set[str] = set()
-
-    def consider(value: Any) -> None:
-        if not isinstance(value, str):
-            return
-        try:
-            addr = ipaddress.ip_address(value.strip())
-        except ValueError:
-            return
-        if addr.version == 4:
-            found.add(str(addr))
-
-    for state in hass.states.async_all():
-        for attr in _IP_ATTRS:
-            consider(state.attributes.get(attr))
-    for entry in hass.config_entries.async_entries():
-        if entry.domain == "dashcam_sync":
-            continue
-        consider(entry.data.get("host"))
-    return sorted(found)
-
-
 async def async_join_camera(
     hass: HomeAssistant, api: Any, camera_id: str
 ) -> tuple[str, str | None]:
     """Join a hotspot camera's Wi-Fi when the panel asks; returns ``(state, reason)``.
 
-    The same checks as the options flow: the address block must be free, the adapter must
-    exist, and anything the Supervisor client cannot do falls back to manual setup.
+    The same checks as the options flow: the camera's network must overlap no network
+    Home Assistant is on, the adapter must exist, and anything the Supervisor client
+    cannot do falls back to manual setup.
     """
     from .api import DashcamSyncError  # local import keeps this module free of the client
 
     try:
-        # The check first: it may pick a new address, which the profile then carries.
-        report = await api.async_overlap(camera_id, known_device_ips(hass))
+        report = await api.async_overlap(camera_id)
         profile = profile_from_api(await api.async_wifi(camera_id))
     except (DashcamSyncError, KeyError, ValueError) as err:
         return "failed", f"app_unavailable: {err}"
     if report.get("blocked"):
-        return "failed", str(report.get("result") or "address_in_use")
+        # Never join a network that overlaps home: the app's message names the clash.
+        message = report.get("message")
+        return "failed", f"subnet_overlap: {message}" if message else "subnet_overlap"
     try:
         adapters = await async_list_wifi_interfaces(hass)
     except WifiUnavailable as err:

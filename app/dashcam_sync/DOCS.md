@@ -68,10 +68,10 @@ Normally you do nothing: the app generates a token and hands it to Home Assistan
 | `connection` | `hotspot` (the camera's own Wi-Fi) or `lan` (camera joined to your network). |
 | `interface` | Host Wi-Fi adapter for hotspot cameras, for example `wlan0`. |
 | `ssid`, `wifi_password` | The camera hotspot. The password is masked and only shared with the integration. |
-| `ipv4` | `static` (default) claims a small block around the camera. `auto` skips that check, for an interface you set up yourself with DHCP; the automatic join always uses a static address, because a DHCP profile would also take the camera's gateway and DNS. |
-| `addressing` | How Home Assistant takes an address on the camera network. `auto` (default): a small block of four addresses around the camera, or **point-to-point** when one of them is taken on your home network. `block`: always the small block. `point_to_point`: only two addresses are claimed, Home Assistant's (a /32) and the camera's; the profile names the camera as gateway so a direct route to it is installed. That route ranks below your wired one, and the app disconnects the camera if your primary route ever moves to it. |
-| `static_address` | Home Assistant's address with prefix on the camera network: `192.168.1.253/30` for a block, `192.168.1.250/32` for point-to-point. Leave empty to let the app pick; in `auto` it remembers its pick here and changes it only when that address becomes taken. |
-| `host` | Camera IP or hostname; empty means auto-detect. |
+| `ipv4` | `static` (default): Home Assistant takes a fixed address on the camera's network, with no gateway and no DNS. `auto` is for an interface you set up yourself; the automatic join always uses a static address, because a DHCP profile would also take the camera's gateway and DNS. |
+| `subnet` | The camera's own Wi-Fi network, for example `192.168.200.0/24`. Empty: the /24 around the camera's address. It must not overlap any network Home Assistant is on (see *The camera's network* below). |
+| `static_address` | Home Assistant's address on the camera's network, for example `192.168.200.254`. Empty: the highest free address in the subnet. |
+| `host` | The camera's IP (for a hotspot camera, its address on its own network, for example `192.168.200.1`) or hostname; empty means auto-detect. |
 | `driver` | Force a driver, or `auto`. |
 | `enabled` | Pause one camera without deleting it. |
 | `sync_mode` | Override the default sync mode for this camera. |
@@ -156,36 +156,27 @@ The network rules are the same option names prefixed with `network_`. Size-based
 
 The app never edits the host network. **Home Assistant Core**, through the integration, joins the camera's hotspot on the Wi-Fi adapter (asked from the camera wizard's **Connect** step, or again with **Configure › Re-join a camera's Wi-Fi** on the integration), and the app only reads network state. You can instead set the Wi-Fi profile yourself under **Settings › System › Network**; the wizard shows the exact values with copy buttons.
 
-The profile uses mode infrastructure with the camera's SSID and a WPA passphrase, a static IPv4 address in a small block around the camera with **no gateway and no DNS servers**, and IPv6 disabled. Your default route and name resolution stay on Ethernet, and only those four addresses are routed to the car. NetworkManager rejoins the hotspot every time the car comes in range.
+The profile uses mode infrastructure with the camera's SSID and a WPA passphrase, a static IPv4 address on the camera's network with **no gateway and no DNS servers**, and IPv6 disabled. Your default route and name resolution stay on Ethernet, and only the camera's own network is routed to the car. NetworkManager rejoins the hotspot every time the car comes in range.
 
 If the Wi-Fi adapter is also enabled under **Settings › System › Network › Network adapter**, a repair suggests turning it off so Home Assistant does not announce itself on the camera's network.
 
 After joining, the app confirms the default route is still on the wired interface and that your router still answers. If either check fails, the integration disconnects the Wi-Fi profile within seconds and raises a repair issue.
 
-### Overlapping addresses
+### The camera's network
 
-**What the issue is.** Your dashcam runs its own small Wi-Fi network and gives itself an address such as `192.168.1.254`. Many home networks use the same range. While Home Assistant is connected to the dashcam, it would send traffic for those addresses to the car instead of your home network. Dashcam Sync avoids this by claiming only a block of four addresses around the dashcam. Only those four addresses are affected, and only for Home Assistant.
+**Only a camera on a network of its own is supported.** Your dashcam runs its own small Wi-Fi network (for example `192.168.0.1` on `192.168.0.0/24`). Many home networks use the same range. If the camera's network overlaps a network Home Assistant is on, the same addresses would point two ways: Home Assistant could lose devices at home while connected to the car, or never reach the camera. So Dashcam Sync refuses such a camera:
 
-**How to check it.**
+- the camera wizard will not save it, and says which networks clash;
+- a camera set up another way (the Configuration tab, an older version) is paused, with a **paused: its network overlaps yours** repair in Home Assistant and a notice in the panel;
+- Home Assistant does not join its Wi-Fi.
 
-1. Open the Dashcam Sync panel › Cameras › your camera › **Network check**. It shows the dashcam's address, the reserved block (for example `192.168.1.252` to `192.168.1.255`) and your home network's range.
-2. Read the result:
-    - *No overlap* or *Overlap, block free*: nothing to fix. Go to step 3 anyway.
-    - *Address in use*: a device on your home network uses one of the four addresses. The panel names it if Home Assistant knows it.
-    - *Camera address collides*: something on your home network has exactly the dashcam's address.
-3. Open your router's client list (in UniFi: Client Devices, filter by IP) and confirm nothing uses the four addresses, including devices that are switched off right now.
+**How to check it.** Open the Dashcam Sync panel › Cameras › your camera › **Network check**. It shows the camera's network, Home Assistant's address on it and the networks Home Assistant is on. Networks inside Home Assistant OS itself (`172.30.32.0/23` and `172.30.232.0/23`) count too.
 
-**How to fix it, if needed.**
+**How to fix an overlap.** Move the camera to a network nothing else uses:
 
-1. **Keep the block free for the future** (recommended for everyone with an overlap). In your router, set the DHCP range so it does not include the four addresses. In UniFi: Settings › Networks › your network › DHCP range. Example: if the block is `192.168.1.252` to `192.168.1.255`, end the range at `192.168.1.251` or move it elsewhere.
-2. **Address in use.** Give that device a different address: change its fixed IP or its DHCP reservation in the router, then restart it. Re-run the check from the panel.
-3. **Camera address collides.** Home Assistant cannot fix this by itself, because two devices claim the same address. Options, easiest first:
-    1. Change the dashcam's own address, if its phone app or settings allow it.
-    2. Change the home device that uses that address, unless it is your router.
-    3. Put a small travel router between the dashcam and your network in repeater mode, and add the camera in Dashcam Sync as a LAN camera at the travel router's address.
-4. After any fix, press **Network check** again. The camera stays paused until the check passes.
-
-Only Home Assistant itself loses the block's addresses while connected; every other device on your network is unaffected, because the route change exists only on the Home Assistant host. The router's DHCP pool cannot be detected from Home Assistant, so step 1 is a reminder, not a check.
+1. In the camera's phone app or settings, change its Wi-Fi network, usually under Wi-Fi or network settings as its IP address. Pick a range your home does not use, for example `192.168.200.1`. Not every camera allows this; if yours does not, see step 3.
+2. In the Dashcam Sync panel, edit the camera and set **Camera IP** to the new address. Set **Camera subnet** if it is not a /24, and **Home Assistant address** if the highest address in it is taken. Press **Network check** again: the camera resumes once it passes.
+3. If the camera's network cannot be changed, either move your home network to another range in your router, or put a small travel router between the camera and your network in repeater mode and add the camera as a LAN camera at the travel router's address.
 
 ### LAN (station-mode) cameras
 
@@ -209,7 +200,7 @@ Each hotspot camera is bound to its own wireless interface: a second USB adapter
 | --- | --- |
 | "No Wi-Fi adapter" repair | Home Assistant OS has no driver for the card. Use a supported USB adapter, or use a LAN camera. |
 | Camera never connects | Check the Wi-Fi profile under Settings › System › Network, the signal at the parking spot, and the Network check. |
-| "Subnet overlap" repair | Follow *Overlapping addresses* above. |
+| "Its network overlaps yours" repair | The camera's network overlaps a network Home Assistant is on. Follow *The camera's network* above. |
 | Camera stuck in playback mode | Press **Restore recording** (button on the device or in the panel). The app retries on every contact. |
 | Clips are not appearing | Check the **Logs** page, the disk or share status and free space on the **Storage** page. |
 | "Unsupported camera" | Capture a device profile and attach it to a GitHub issue. |

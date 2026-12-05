@@ -2,12 +2,15 @@
 
 All notable changes to the integration and the app. Both are released together with the same CalVer version (`YYYY.M.patch`).
 
-## Unreleased
+## 2026.12.0b1
 
+- **Changed: a hotspot camera's network must be its own.** If the camera's network overlaps a network Home Assistant is on (your home network, or Home Assistant's internal `172.30.32.0/23` and `172.30.232.0/23`), the camera is not supported: the wizard will not save it, a camera set up earlier is paused with a repair issue, and Home Assistant never joins its Wi-Fi. Every message names the networks that clash and says how to fix it: change the camera's network in its own app or settings, then its IP here. This replaces the four-address block and point-to-point addressing, which let a camera share the home network's range; the address probing they needed is gone too. If your camera uses the same range as your home (many use 192.168.0.x or 192.168.1.x), move it before updating, or expect it to pause.
+- New camera options: **Camera subnet** (`subnet`, default the /24 around the camera's IP) and **Home Assistant address** (`static_address`, default the highest free address in the subnet). Both are in the wizard's Details step, next to the camera IP. Home Assistant joins with that address, no gateway and no DNS. The old `addressing` option is ignored.
+- The camera's **Network check** shows the camera's network, Home Assistant's address on it and the networks Home Assistant is on, and is re-run every minute.
 - Fixed: when the Supervisor itself reports that the camera's Wi-Fi did not come up ("Activating connection failed"), the wizard now says whether the camera refused the password or is out of range, as it does when the link fails later, instead of showing the steps to join by hand.
 - The camera's Wi-Fi password can be shown while typing it in the wizard (**Show**).
 - Joining a camera's Wi-Fi is tried up to three times. A weak signal at Home Assistant's adapter slows the handshake, and the camera then drops the client as if the password were wrong; a later try often gets through. A link that NetworkManager gave up on is noticed within seconds instead of after 45. The wizard's message and the troubleshooting page name the weak signal, another connected device and a wrong password.
-- Releases are automatic: merging a version bump to `main` runs the release (CI, signed images, GitHub release and tag), and its last step sets the app's `config.yaml` version on `main`. Home Assistant offered 2026.11.0b2 while its images were still being built, so updating failed with "not found"; the app store now sees a new version only once its images exist. See CONTRIBUTING, *Branches and releases*.
+- Releases only run by hand (Actions › Release › *Run workflow* on `main`); merging publishes nothing. The release's last step sets the app's `config.yaml` version on `main`. Home Assistant offered 2026.11.0b2 while its images were still being built, so updating failed with "not found"; the app store now sees a new version only once its images exist. See CONTRIBUTING, *Branches and releases*.
 - Fixed: after the app was reinstalled, Home Assistant showed two discovered *Dashcam Sync* cards, one from the earlier install whose token no longer works. A new announcement from the app now closes its earlier card, and **Add** checks the app again before creating the entry, so an outdated card can never set up an entry that cannot connect.
 
 ## 2026.11.0b2

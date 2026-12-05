@@ -1,27 +1,22 @@
 name: Release
 
-# Runs for a pushed tag vYYYY.M.patch (or vYYYY.M.patchbN for a beta), or when
-# auto-release.yml calls it after a version bump reaches main; then the tag is created
-# on that commit by the last step, once CI and the images have passed. The integration's
-# manifest version must equal the tag, and a stable tag needs a passing hardware gate.
+# Releases only run by hand: Actions › Release › Run workflow, on main. It publishes the
+# release version in the integration's manifest (check_versions makes the other copies
+# agree): CI again, signed images, the GitHub release (which creates the tag on this
+# commit), and last the app store's config.yaml version on main. Nothing releases on a
+# push or a merge. A stable version needs a passing hardware gate.
 on:
-  push:
-    tags: ["v*"]
-  workflow_call:
+  workflow_dispatch:
     inputs:
-      tag:
-        description: "The release tag, e.g. v2026.11.0b2"
-        required: true
-        type: string
-    # A called workflow sees only the secrets its caller passes: the store job needs this one.
-    secrets:
-      RELEASE_DEPLOY_KEY:
+      version:
+        description: "The version to release, e.g. 2026.12.0b1. It must be the manifest's version on main; leave empty to release that."
         required: false
+        type: string
 
-# One run per tag at a time: a tag pushed by hand while the automatic run for the same
-# version is going waits for it, then stops at the gate below instead of publishing twice.
+# One release at a time: a second run waits, then stops at the gate below if it is for
+# the same version, instead of publishing twice.
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release
   cancel-in-progress: false
 
 permissions:
@@ -31,16 +26,36 @@ permissions:
 
 env:
   OWNER: ${{ github.repository_owner }}
-  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   gates:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases run from main, not ${GITHUB_REF_NAME}: pick main under Run workflow."
+          exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - id: tag
+        name: The release tag
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          manifest="$(python -c 'import json;print(json.load(open("custom_components/dashcam_sync/manifest.json"))["version"])')"
+          wanted="${WANTED#v}"  # typed with or without its v
+          tag="v${wanted:-$manifest}"
+          if ! [[ "$tag" =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]+(b[0-9]+)?$ ]]; then
+            echo "::error::'${tag}' is not a version like v2026.12.0 or v2026.12.0b1."; exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "TAG=${tag}" >> "$GITHUB_ENV"
+          echo "::notice::Releasing ${tag}."
       - run: python scripts/check_versions.py "$TAG"
       - run: python scripts/check_hardware_gate.py "$TAG"
       - name: Not already published, and the tag (if any) is on this commit
@@ -48,7 +63,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail  # a failed lookup below must stop here, not read as "none"
-          # Another run got here first: publishing again would overwrite or mix its artifacts.
+          # Publishing again would overwrite or mix the earlier release's artifacts.
           # Only a 404 means "not released"; any other lookup failure stops the release.
           if out="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2>&1)"; then
             echo "::error::$TAG is already released."; exit 1
@@ -73,8 +88,10 @@ jobs:
 
   image:
     name: Image ${{ matrix.arch }}
-    needs: ci
+    needs: [gates, ci]
     runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ needs.gates.outputs.tag }}
     strategy:
       matrix:
         include:
@@ -126,13 +143,15 @@ jobs:
           cosign sign --yes "ghcr.io/${OWNER}/dashcam-sync-app@${digest}"
 
   github-release:
-    needs: manifest
+    needs: [gates, manifest]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.gates.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - name: Zip the integration
         run: cd custom_components/dashcam_sync && zip -r ../../dashcam_sync.zip .
-      # Creates the tag on this commit when it does not exist yet (the automatic path).
+      # Creates the tag on this commit (a tag pushed by hand must already be on it).
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG }}
@@ -148,8 +167,10 @@ jobs:
   # the ruleset lets bypass (CONTRIBUTING, "Branches and releases").
   store:
     name: Offer it in the app store
-    needs: github-release
+    needs: [gates, github-release]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.gates.outputs.tag }}
     steps:
       - name: Needs the release deploy key
         env:

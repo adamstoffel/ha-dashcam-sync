@@ -109,7 +109,7 @@ async def test_actions(
     await api.async_sync("c")
     await api.async_restore("c")
     await api.async_patch_camera("c", enabled=False)
-    assert (await api.async_overlap("c", ["1.2.3.4"], probe=False))["ok"]
+    assert (await api.async_overlap("c"))["ok"]
     await api.async_hint("c")
     await api.async_hint()
     await api.async_keep(4, True)
@@ -128,7 +128,7 @@ async def test_actions(
         ("DELETE", "/api/v1/clips/4"),
         ("POST", "/api/v1/purge"),
     ]
-    assert seen[3][2] == {"known_device_ips": ["1.2.3.4"], "probe": False}
+    assert seen[3][2] == {}
     assert seen[4][2] == {"camera": "c"} and seen[5][2] == {}
     assert seen[-1][2] == {"dry_run": True}
 

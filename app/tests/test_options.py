@@ -100,7 +100,7 @@ def test_validation_rules() -> None:
     assert problems["a"] == ["hotspot_needs_interface"]
     assert problems["b"] == ["hotspot_needs_ssid"]
     assert problems["c"] == ["lan_needs_host"]
-    assert problems["d"] == ["static_address_invalid"]
+    assert problems["d"] == ["Home Assistant's address is not an IPv4 address: bad"]
     assert "e" not in problems
     assert "g" not in problems
 

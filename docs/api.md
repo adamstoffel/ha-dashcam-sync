@@ -27,7 +27,7 @@ Push messages (`{"type": ..., "ts": ..., "rev": ...}`):
 | `clip` | `camera`, `clip`, `event_clip`, `thumbnail` | A clip finished downloading and post-processing. |
 | `session` | `camera`, `result` (`sync_completed` or `sync_failed`), `clips`, `bytes` or `reason`, `error` | A sync session ended. |
 | `safety` | `route_unsafe` (camera ids) | The default route moved onto a hotspot interface: disconnect the Wi-Fi. |
-| `overlap` | `camera`, `report` | The address-block check result changed. |
+| `overlap` | `camera`, `report` | The camera-network check result changed. |
 | `scan_wifi` | `interface`, `request` | The wizard wants the networks an interface can see; the integration answers with `POST /wizard/wifi-scan-result`. |
 | `join_wifi` | `camera` | The panel asked Home Assistant to join this hotspot camera's Wi-Fi; the integration answers with `POST /cameras/{id}/join-result`. |
 | `migration` | the `job` fields of `GET /storage/migration` | Progress of a clip move, once per clip and at the end. |
@@ -43,9 +43,9 @@ Push messages (`{"type": ..., "ts": ..., "rev": ...}`):
 | `DELETE /cameras/{id}` | Remove a camera from the options. |
 | `POST /cameras/{id}/sync` | Start a session now (`409` if the camera is not connected or is paused). |
 | `POST /cameras/{id}/restore` | Force `restore()`: put the camera back into recording. |
-| `GET /cameras/{id}/wifi` | Hotspot SSID, passphrase, Home Assistant's `static_address`, the `block`, `mode` (`block` or `point_to_point`) and `gateway` (the camera for point-to-point, else `null`). **Token API only.** |
-| `GET /cameras/{id}/overlap` | The last address-block check (runs one without probing if there is none). Hotspot cameras only. |
-| `POST /cameras/{id}/overlap` | Run the check now. Body: `{"known_device_ips": [...], "probe": true}`. With the camera's `addressing` on `auto` it also picks Home Assistant's address (the small block, else point-to-point) and remembers it in `static_address`; call it before reading `/wifi` when joining. The report adds `mode`, `gateway` and `claimed` (point-to-point only). |
+| `GET /cameras/{id}/wifi` | Hotspot SSID, passphrase, Home Assistant's `static_address` (with the subnet's prefix), the camera's `subnet`, the `camera` address, and `gateway` (always `null`). **Token API only.** |
+| `GET /cameras/{id}/overlap` | The last camera-network check (runs one if there is none). Hotspot cameras only. |
+| `POST /cameras/{id}/overlap` | Run the check now: does the camera's network overlap a network Home Assistant is on, or Home Assistant's internal networks? Body: `{}` (anything else is ignored). The report: `result` (`no_overlap` or `subnet_overlap`), `blocked`, `subnet`, `camera`, `home_address`, `static_address`, `home_networks`, `conflicts` and a `message` for people. |
 | `POST /hint` | Arrival hint: poll every 3 s for 5 minutes. Body: `{"camera": "<id>"}` or `{}` for all. |
 
 ## Clips and storage
@@ -78,7 +78,7 @@ Push messages (`{"type": ..., "ts": ..., "rev": ...}`):
 | `GET /wizard/wifi-scan?interface=` | Networks an interface can see (`ssid`, `signal`, strongest first). The app's own role may not scan, so it asks Home Assistant (a `scan_wifi` push to the integration, up to 25 s); `available: false` with a `reason` (`integration_not_connected`, `no_answer`, or the error) when that is not possible. |
 | `POST /wizard/wifi-scan-result` | The integration answers a scan (`request`, `accesspoints` or `error`). Token port only. |
 | `POST /wizard/probe` | Detect the driver at `{"host": ..., "driver": "auto"}`. |
-| `POST /wizard/block` | Compute the reserved block for `{"camera_ip": ...}`. |
+| `POST /wizard/block` | Preview a camera's network: `{"camera_ip": ..., "subnet": ..., "static_address": ...}` (the last two optional) gives the same report as the check above. Inconsistent settings answer 400 with the reason. |
 | `GET /wizard/interfaces` | Wi-Fi interfaces Home Assistant reports (`name`, `enabled`, `connected`, `ssid`, `signal`, `in_use_by`), for choosing a hotspot camera's adapter. |
 | `POST /cameras/{id}/join` | Ask Home Assistant to join this hotspot camera's Wi-Fi. Sends a `join_wifi` push to the integration; if none is connected the answer is `manual` straight away. |
 | `GET /cameras/{id}/join` | Join progress: `state` (`idle`, `requested`, `joined`, `failed`, `manual`), `reason`, `camera_connected`, and `profile`: the exact values for Settings › System › Network (no password). A request with no answer within 45 s turns `manual`. |

@@ -140,14 +140,14 @@ def test_apparmor_is_small_and_explicit() -> None:
     assert "capability sys_admin" not in profile and "capability net_admin" not in profile
 
 
-def test_docs_carry_the_overlap_guide() -> None:
+def test_docs_carry_the_camera_network_guide() -> None:
     docs = (APP / "DOCS.md").read_text()
     for needle in (
-        "What the issue is.",
+        "Only a camera on a network of its own is supported.",
         "How to check it.",
-        "How to fix it, if needed.",
-        "claiming only a block of four addresses",
-        "192.168.1.252",
+        "How to fix an overlap.",
+        "Camera subnet",
+        "172.30.32.0/23",
         "travel router",
     ):
         assert needle in docs, needle

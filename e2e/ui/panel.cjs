@@ -61,7 +61,8 @@ async function waitFor(fn, what, timeout = 30000) {
     // Documentation screenshots show what a real install shows, not the test harness:
     // the fake camera's loopback address, the temporary media folder, a spare interface.
     const realistic = () => page.evaluate(() => {
-      const swaps = [[/127\.0\.0\.1:\d+/g, "192.168.1.254"], [/\/tmp\/dashcam-demo\/media/g, "/media"], [/\bwlan9\b/g, "wlan0"]];
+      const swaps = [[/127\.0\.0\.1:\d+/g, "192.168.1.254"], [/127\.0\.0\.254\/24/g, "192.168.1.253/24"], [/127\.0\.0\.0\/24/g, "192.168.1.0/24"],
+        [/\/tmp\/dashcam-demo\/media/g, "/media"], [/\bwlan9\b/g, "wlan0"]];
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         let t = n.nodeValue; for (const [re, to] of swaps) t = t.replace(re, to);
@@ -167,7 +168,7 @@ async function waitFor(fn, what, timeout = 30000) {
     // ---- Cameras + the setup wizard (local network camera, detected for real).
     await page.click("nav a[href='#cameras']");
     await page.waitForSelector("button:text('Add camera')");
-    assert.equal(await page.locator("button:text('Network check')").count(), 0, "LAN cameras have no address block to check");
+    assert.equal(await page.locator("button:text('Network check')").count(), 0, "LAN cameras have no camera network to check");
     const camPort = await page.evaluate(async () => { const r = await (await fetch("api/v1/cameras")).json(); return r[0].options.host.split(":")[1]; });
     await page.click("#add");
     await page.check("input[name=w-conn][value=lan]");
@@ -205,7 +206,15 @@ async function waitFor(fn, what, timeout = 30000) {
     await page.click("#w-pass-show");
     assert.equal(await page.locator("#w-pass").getAttribute("type"), "password");
     assert.equal(await page.locator("#w-camip").inputValue(), "192.168.1.254", "the usual camera IP is preselected");
+    assert.match(await page.locator("#w-subnet").getAttribute("placeholder"), /^192\.168\.1\.0\/24/, "the default subnet is the camera's /24");
     await page.selectOption("#w-camip", "other");
+    // A camera network that overlaps one Home Assistant is on is refused, and says which.
+    await page.fill("#w-camip-other", "172.30.33.1");
+    assert.match(await page.locator("#w-subnet").getAttribute("placeholder"), /^172\.30\.33\.0\/24/, "the placeholder follows the camera IP");
+    await page.click("#w-next");
+    await waitFor(async () => /not supported/.test(await page.locator("#w-err").innerText()), "the overlap to be refused");
+    assert.match(await page.locator("#w-err .notice.bad").innerText(), /172\.30\.33\.0\/24 overlaps 172\.30\.32\.0\/23 \(Home Assistant's app network\)/);
+    assert.ok(await page.locator("#w-camip-other").isVisible(), "still on the details step");
     await page.fill("#w-camip-other", "127.0.0.1:9");  // a closed port: nothing answers there
     await page.click("#w-next");
     await page.fill("#w-name", "Hotspot cam");
@@ -221,7 +230,7 @@ async function waitFor(fn, what, timeout = 30000) {
     await page.waitForSelector("#w-connect table.kv", { state: "visible" });
     const manualText = await page.locator("#w-connect").innerText();
     assert.match(manualText, /CARDV-1234/);
-    assert.match(manualText, /Static · \d+\.\d+\.\d+\.\d+\/30/);
+    assert.match(manualText, /Static · 127\.0\.0\.254\/24/, "the top address of the camera's /24");
     assert.ok(!/secret-pass/.test(manualText), "the password is never shown");
     await shot("cameras-hotspot-manual");
     await page.click("dialog#wizard .dlg-close");
@@ -234,6 +243,14 @@ async function waitFor(fn, what, timeout = 30000) {
     assert.equal(await page.evaluate(() => document.activeElement.textContent), "Network check", "arrow keys move through the menu");
     const menuItems = await hot.locator(".menu button").allInnerTexts();
     assert.deepEqual(menuItems, ["Edit", "Network check", "Restore recording", "Pause", "Capture device profile", "Remove"]);
+    await hot.locator(".menu button:text('Network check')").click();
+    await page.waitForSelector("#overlap-dlg #o-ok");
+    const check = await page.locator("#overlap-dlg").innerText();
+    assert.match(check, /OK/);
+    assert.match(check, /127\.0\.0\.0\/24/);
+    assert.match(check, /127\.0\.0\.254\/24/);
+    await page.click("#overlap-dlg #o-ok");
+    await hot.locator(".menu-btn").click();
     await hot.locator(".menu button[data-act=edit]").click();
     assert.equal(await page.locator("#w-camip").inputValue(), "other");
     assert.equal(await page.locator("#w-camip-other").inputValue(), "127.0.0.1:9");

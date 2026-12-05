@@ -86,19 +86,19 @@ PROFILE = wifi.profile_from_api(
         "interface": "wlan0",
         "ssid": "CAM",
         "password": "pw123456",
-        "static_address": "192.168.1.253/30",
+        "static_address": "192.168.200.254/24",
     }
 )
 
 
 def test_profile_from_api() -> None:
     assert (
-        PROFILE.address == "192.168.1.253"
-        and PROFILE.prefix == 30
-        and PROFILE.block == "192.168.1.252/30"
+        PROFILE.address == "192.168.200.254"
+        and PROFILE.prefix == 24
+        and PROFILE.subnet == "192.168.200.0/24"
     )
     assert PROFILE.as_placeholders() == {
-        "interface": "wlan0", "ssid": "CAM", "address": "192.168.1.253", "prefix": "30", "block": "192.168.1.252/30", "gateway": "empty",
+        "interface": "wlan0", "ssid": "CAM", "address": "192.168.200.254", "prefix": "24", "subnet": "192.168.200.0/24",
     }  # fmt: skip
     assert (
         wifi.profile_from_api(
@@ -137,23 +137,7 @@ async def test_lists_only_wireless_interfaces(hass: HomeAssistant, hassio: Magic
         await wifi.async_list_wifi_interfaces(hass)
 
 
-async def test_apply_profile_point_to_point_names_the_camera_as_gateway(
-    hass: HomeAssistant, hassio: MagicMock
-) -> None:
-    profile = wifi.profile_from_api(
-        {"interface": "wlan0", "ssid": "CARDV-5A3F", "password": "pw123456",
-         "static_address": "192.168.0.254/32", "gateway": "192.168.0.1"}
-    )  # fmt: skip
-    assert profile.as_placeholders()["gateway"] == "192.168.0.1"
-    await wifi.async_apply_profile(hass, profile)
-    _, body = posted(hassio)
-    assert body["ipv4"]["address"] == ["192.168.0.254/32"]
-    assert body["ipv4"]["gateway"] == "192.168.0.1"
-    assert body["ipv4"]["nameservers"] == []  # name resolution stays on Ethernet
-    assert PROFILE.as_placeholders()["gateway"] == "empty"
-
-
-async def test_apply_profile_writes_the_small_block_without_gateway_or_dns(
+async def test_apply_profile_writes_the_camera_network_without_gateway_or_dns(
     hass: HomeAssistant, hassio: MagicMock
 ) -> None:
     await wifi.async_apply_profile(hass, PROFILE)
@@ -163,7 +147,7 @@ async def test_apply_profile_writes_the_small_block_without_gateway_or_dns(
         "mode": "infrastructure", "auth": "wpa-psk", "ssid": "CAM", "psk": "pw123456"
     }  # fmt: skip
     assert body["ipv4"]["method"] == "static"
-    assert body["ipv4"]["address"] == ["192.168.1.253/30"]
+    assert body["ipv4"]["address"] == ["192.168.200.254/24"]
     assert "gateway" not in body["ipv4"] or body["ipv4"]["gateway"] is None
     assert body["ipv4"]["nameservers"] == []  # default route stays on Ethernet
     assert body["ipv6"]["method"] == "disabled"
@@ -225,17 +209,6 @@ async def test_announced_adapters(hass: HomeAssistant) -> None:
         "homeassistant.components.network.async_get_adapters", side_effect=RuntimeError("x")
     ):
         assert await wifi.async_announced_wifi_adapters(hass) == []
-
-
-async def test_known_device_ips(hass: HomeAssistant) -> None:
-    hass.states.async_set("device_tracker.a", "home", {"ip": "192.168.1.55"})
-    hass.states.async_set("sensor.b", "1", {"ip_address": "10.0.0.7", "host": "not-an-ip"})
-    hass.states.async_set("sensor.v6", "1", {"ip": "fe80::1", "local_ip": 5})
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    MockConfigEntry(domain="other", data={"host": "192.168.1.200"}).add_to_hass(hass)
-    MockConfigEntry(domain="dashcam_sync", data={"host": "192.168.1.9"}).add_to_hass(hass)
-    assert wifi.known_device_ips(hass) == ["10.0.0.7", "192.168.1.200", "192.168.1.55"]
 
 
 def wifi_state(connected: bool, ssid: str | None, ready: bool | None = None) -> list:

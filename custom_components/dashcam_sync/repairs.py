@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .api import DashcamSyncError
 from .const import DOMAIN
-from .wifi import WifiUnavailable, async_disconnect, known_device_ips
+from .wifi import WifiUnavailable, async_disconnect
 
 
 class DashcamSyncFixFlow(RepairsFlow):
@@ -48,7 +48,7 @@ class DashcamSyncFixFlow(RepairsFlow):
             if key == "camera_playback_mode" and camera:
                 await api.async_restore(camera)
             elif key == "subnet_overlap" and camera:
-                report = await api.async_overlap(camera, known_device_ips(self.hass))
+                report = await api.async_overlap(camera)
                 if report.get("blocked"):
                     return "still_blocked"
             elif key == "default_route_changed" and camera:

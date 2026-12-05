@@ -136,27 +136,24 @@ async def test_the_kill_switch_keeps_going_after_one_camera_fails(
     disconnect.assert_awaited_once_with(hass, "wlan1")
 
 
-async def test_unknown_overlap_results_get_a_translated_error(
+async def test_any_blocked_overlap_report_gets_the_translated_error(
     hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
 ) -> None:
-    fake_api.overlap = {"result": "something_new", "blocked": True, "conflicts": []}
-    result = await hass.config_entries.options.async_init(loaded.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "wifi"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"camera": "family_car"}
-    )
-    assert result["errors"] == {"base": "overlap_blocked"}
-    fake_api.overlap = {"blocked": True}  # no result at all
-    result = await hass.config_entries.options.async_init(loaded.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "wifi"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"camera": "family_car"}
-    )
-    assert result["errors"] == {"base": "overlap_blocked"}
+    """Whatever result an app reports, a blocked camera network shows a translated error."""
+    for report in (
+        {"result": "something_new", "blocked": True, "conflicts": []},
+        {"blocked": True},
+    ):
+        fake_api.overlap = report
+        result = await hass.config_entries.options.async_init(loaded.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "wifi"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"camera": "family_car"}
+        )
+        assert result["errors"] == {"base": "subnet_overlap"}
+        assert result["description_placeholders"]["conflicts"] == "-"
 
 
 async def test_network_storage_entities_appear_when_the_target_is_added_later(
