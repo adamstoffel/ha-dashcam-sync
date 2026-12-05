@@ -32,6 +32,7 @@ from .netblock import (
     OverlapReport,
     camera_network,
     check_overlap,
+    find_conflicts,
     parse_networks,
 )
 from .network import NetworkMonitor, camera_reachable
@@ -497,8 +498,11 @@ class Daemon:
         report = self.overlap.get(camera_id)
         if report is not None and report.blocked:
             reasons.append(report.result)
-        if self.route_unsafe.get(camera_id) == "default_route_moved":
+        unsafe = self.route_unsafe.get(camera_id)
+        if unsafe == "default_route_moved":
             reasons.append("default_route_changed")
+        elif unsafe == "subnet_overlap" and unsafe not in reasons:
+            reasons.append(unsafe)  # still on an overlapping network its options moved off
         return reasons
 
     # ----------------------------------------------------------------- hooks
@@ -698,32 +702,31 @@ class Daemon:
     def _check_route_safety(self) -> None:
         """While Home Assistant is joined to a camera, it must stay safe to be.
 
-        The default route must still be wired, and the camera's network must not overlap
-        a network Home Assistant is on. Either way the integration's kill switch takes
-        the camera's interface down (the "safety" event, and the snapshot on reconnect).
-        An overlap only counts while the interface is joined to that camera's SSID, so
-        an adapter on another network is never taken down for it.
+        The default route must still be wired, and the network Home Assistant is on with
+        the camera must not overlap another one it is on. Either way the integration's
+        kill switch takes the camera's interface down (the "safety" event, and the
+        snapshot on reconnect). The overlap is judged on the adapter's live addresses (the
+        profile Home Assistant applied), not on the camera's options, and only while the
+        interface is joined to that camera's SSID: an adapter on another network is never
+        taken down for it.
         """
         hotspot_ifaces = {c.interface for c in self.options.cameras if c.interface}
-        joined = [c for c in self.options.cameras if c.enabled and self.network.link_matches(c)]
-        before = dict(self.route_unsafe)
         route_ok = self.network.default_route_ok({i for i in hotspot_ifaces if i})
-        for cam in joined:
-            report = self.overlap.get(cam.id)
-            if route_ok is False:
-                self.route_unsafe[cam.id] = "default_route_moved"
-            elif (
-                report is not None
-                and report.result == "subnet_overlap"
-                and self.network.joined_to(cam.interface, cam.ssid)
-            ):
-                self.route_unsafe[cam.id] = "subnet_overlap"
-            else:
-                self.route_unsafe.pop(cam.id, None)
-        for cam_id in list(self.route_unsafe):
-            if cam_id not in {c.id for c in joined}:
-                self.route_unsafe.pop(cam_id)
-        if before != self.route_unsafe:
+        unsafe: dict[str, str] = {}
+        # Paused or not: pausing stops the syncing, not the Wi-Fi Home Assistant is on.
+        for cam in self.options.cameras:
+            if cam.connection != "hotspot":
+                continue
+            on_it = self.network.joined_to(cam.interface, cam.ssid) or (
+                cam.enabled and bool(self.network.link_matches(cam))  # SSID not reported
+            )
+            if route_ok is False and on_it:
+                unsafe[cam.id] = "default_route_moved"
+            elif self.live_conflicts(cam):
+                unsafe[cam.id] = "subnet_overlap"
+        if unsafe != self.route_unsafe:
+            self.route_unsafe.clear()
+            self.route_unsafe.update(unsafe)
             self.bus.publish("safety", route_unsafe=sorted(self.route_unsafe))
 
     async def verify_router(self) -> bool:
@@ -793,11 +796,34 @@ class Daemon:
                     held.append(self.network_for(other).network)
                 except ConfigError:  # not checkable yet: its own check says so
                     pass
-            if self.network.joined_to(other.interface, other.ssid):
-                iface = self.network.interface(other.interface)
-                held += parse_networks(iface.addresses if iface else [])
+            held += self.live_networks(other)
             out += [(name, net) for net in dict.fromkeys(held)]
         return out
+
+    def live_networks(self, cam: CameraOptions) -> list[Any]:
+        """The networks the camera's adapter is on, while it is joined to that camera's SSID."""
+        if not self.network.joined_to(cam.interface, cam.ssid):
+            return []
+        iface = self.network.interface(cam.interface)
+        return parse_networks(iface.addresses) if iface else []
+
+    def live_conflicts(self, cam: CameraOptions) -> list[str]:
+        """What the network Home Assistant is on with this camera overlaps, right now.
+
+        The kill switch acts on this: the profile Home Assistant applied stays until it
+        is replaced, whatever the camera's options say since, and pausing leaves it up.
+        """
+        live = self.live_networks(cam)
+        if not live:
+            return []
+        homes = self.home_networks(cam)
+        others = [
+            (other.name or other.id, net)
+            for other in self.options.cameras
+            if other.id != cam.id and other.connection == "hotspot"
+            for net in self.live_networks(other)
+        ]
+        return [conflict for net in live for conflict in find_conflicts(net, homes, others)]
 
     def overlap_report(self, cam: CameraOptions, camera_ip: str | None = None) -> OverlapReport:
         """The check for ``cam``, saved or not, without remembering it.

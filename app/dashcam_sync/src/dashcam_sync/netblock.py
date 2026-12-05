@@ -194,16 +194,22 @@ def check_overlap(
     overlapping networks would give Home Assistant the same routes on two adapters.
     """
     homes = list(home_networks)
-    conflicts = [f"{net} (home network)" for net in homes if network.network.overlaps(net)]
-    conflicts += [
-        f"{net} (camera {name})" for name, net in other_cameras if network.network.overlaps(net)
-    ]
-    conflicts += [
-        f"{net} ({name})" for name, net in INTERNAL_NETWORKS if network.network.overlaps(net)
-    ]
+    conflicts = find_conflicts(network.network, homes, other_cameras)
     return OverlapReport(
         result="subnet_overlap" if conflicts else "no_overlap",
         network=network,
         home_networks=[str(n) for n in homes],
         conflicts=conflicts,
     )
+
+
+def find_conflicts(
+    network: IPv4Net,
+    home_networks: Iterable[IPv4Net],
+    other_cameras: Iterable[tuple[str, IPv4Net]] = (),
+) -> list[str]:
+    """The networks ``network`` overlaps, named, e.g. ``192.168.0.0/24 (home network)``."""
+    conflicts = [f"{net} (home network)" for net in home_networks if network.overlaps(net)]
+    conflicts += [f"{net} (camera {name})" for name, net in other_cameras if network.overlaps(net)]
+    conflicts += [f"{net} ({name})" for name, net in INTERNAL_NETWORKS if network.overlaps(net)]
+    return conflicts

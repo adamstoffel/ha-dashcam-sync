@@ -296,15 +296,20 @@ async def camera_wifi(request: web.Request) -> web.Response:
         return _error(403, "credentials are only served on the token API")
     if cam.connection != "hotspot":
         return _error(400, "not a hotspot camera")
-    net = d.network_for(cam)
+    try:
+        net = d.network_for(cam)
+    except ConfigError:
+        # No IP to work the network out from: no profile to join with (the network check
+        # refuses it), but the kill switch still needs the interface to take down.
+        net = None
     return web.json_response(
         {
             "interface": cam.interface,
             "ssid": cam.ssid,
             "password": cam.wifi_password,
-            "static_address": net.static_address,
-            "subnet": str(net.network),
-            "camera": str(net.camera),
+            "static_address": net.static_address if net else None,
+            "subnet": str(net.network) if net else None,
+            "camera": str(net.camera) if net else None,
             # No gateway and no DNS: the default route and name resolution stay at home.
             "gateway": None,
             "ipv4": cam.effective_ipv4,

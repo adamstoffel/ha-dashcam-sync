@@ -582,6 +582,54 @@ async def test_a_camera_still_on_its_wifi_keeps_its_network(stack: Stack) -> Non
     assert not hot.blocked and hot.conflicts == []
 
 
+async def test_the_kill_switch_follows_the_network_home_assistant_is_on(stack: Stack) -> None:
+    """What counts is the profile Home Assistant applied, which stays until replaced: not
+    whether the camera is paused, nor its options, which may have moved on since."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    on_wifi(stack, "10.0.0.2/24", "CAM", "192.168.200.254/24")
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {}
+
+    # Paused, still joined, and the home network moves onto the camera's range.
+    await stack.daemon.update_raw_options(lambda raw: raw["cameras"][-1].update({"enabled": False}))
+    on_wifi(stack, "192.168.200.10/24", "CAM", "192.168.200.254/24")
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {"hot": "subnet_overlap"}
+
+    # Enabled again with a new, clear range in its options: the old profile is still up.
+    await stack.daemon.update_raw_options(
+        lambda raw: raw["cameras"][-1].update({"enabled": True, "host": "192.168.201.1"})
+    )
+    report = await stack.daemon.run_overlap_check("hot")
+    assert report.result == "no_overlap"  # the new range is fine to join...
+    assert stack.daemon.route_unsafe == {"hot": "subnet_overlap"}  # ...the old one is not
+    assert "subnet_overlap" in stack.daemon.blocked_reasons("hot")
+
+    # With no IP at all, the kill switch still finds the interface to take down.
+    await stack.daemon.update_raw_options(lambda raw: raw["cameras"][-1].pop("host"))
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {"hot": "subnet_overlap"}
+    status, wifi = await stack.get("/api/v1/cameras/hot/wifi")
+    assert status == 200 and wifi["interface"] == "wlan0" and wifi["static_address"] is None
+
+    # Off the camera's Wi-Fi: nothing left to take down.
+    home_network(stack, "192.168.200.10/24")
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {}
+
+
+async def test_a_paused_camera_is_not_taken_down_for_wifi_it_is_not_on(stack: Stack) -> None:
+    """Home on Wi-Fi through the adapter a paused camera names: the default route there is
+    Home Assistant's own, not a camera's, so that adapter must stay up."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    await stack.daemon.update_raw_options(lambda raw: raw["cameras"][-1].update({"enabled": False}))
+    stack.daemon.network.set_interfaces(
+        [Interface("wlan0", "wireless", True, True, True, ["10.0.0.2/24"], "10.0.0.1", True, None)]
+    )
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {}
+
+
 async def test_a_hotspot_camera_without_its_ip_is_never_guessed(stack: Stack) -> None:
     """The camera's network is worked out from its IP. A guessed address (the first probe
     candidate) could refuse a camera whose real network is clear and take its Wi-Fi down,
@@ -699,12 +747,13 @@ async def test_route_safety_kill_switch_state(stack: Stack) -> None:
     await stack.daemon.update_raw_options(hotspot_options)
     cam = stack.daemon.options.camera("hot")
     assert cam is not None
-    # Joined to the camera, and the primary route has moved onto the hotspot interface.
+    # Joined to the camera (on a network of its own), and the primary route has moved
+    # onto the hotspot interface.
     stack.daemon.network.set_interfaces(
         [
             Interface("eth0", "ethernet", True, False, False),
             Interface(
-                "wlan0", "wireless", True, True, True, ["192.168.1.253/30"], None, True, "CAM"
+                "wlan0", "wireless", True, True, True, ["192.168.200.254/24"], None, True, "CAM"
             ),
         ]
     )
@@ -721,7 +770,7 @@ async def test_route_safety_kill_switch_state(stack: Stack) -> None:
                 "eth0", "ethernet", True, True, True, ["192.168.1.10/24"], "192.168.1.1", True
             ),
             Interface(
-                "wlan0", "wireless", True, True, False, ["192.168.1.253/30"], None, True, "CAM"
+                "wlan0", "wireless", True, True, False, ["192.168.200.254/24"], None, True, "CAM"
             ),
         ]
     )

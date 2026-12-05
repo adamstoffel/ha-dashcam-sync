@@ -26,7 +26,7 @@ Push messages (`{"type": ..., "ts": ..., "rev": ...}`):
 | `hub` | `storage`, `issues`, `network`, `overlap` | Hub-level state changed (pushed when it differs, at most every 30 s). |
 | `clip` | `camera`, `clip`, `event_clip`, `thumbnail` | A clip finished downloading and post-processing. |
 | `session` | `camera`, `result` (`sync_completed` or `sync_failed`), `clips`, `bytes` or `reason`, `error` | A sync session ended. |
-| `safety` | `route_unsafe` (camera ids) | The default route moved onto a hotspot interface: disconnect the Wi-Fi. |
+| `safety` | `route_unsafe` (camera ids) | The default route moved onto a hotspot interface, or the network Home Assistant is on with a camera (its adapter's live addresses, paused or not) overlaps another it is on: disconnect the Wi-Fi. |
 | `overlap` | `camera`, `report` | The camera-network check result changed. `report` is `null` when the camera's network can no longer be worked out (its IP was removed, say) and the earlier report was dropped. |
 | `scan_wifi` | `interface`, `request` | The wizard wants the networks an interface can see; the integration answers with `POST /wizard/wifi-scan-result`. |
 | `join_wifi` | `camera` | The panel asked Home Assistant to join this hotspot camera's Wi-Fi; the integration answers with `POST /cameras/{id}/join-result`. |
@@ -43,7 +43,7 @@ Push messages (`{"type": ..., "ts": ..., "rev": ...}`):
 | `DELETE /cameras/{id}` | Remove a camera from the options. |
 | `POST /cameras/{id}/sync` | Start a session now (`409` if the camera is not connected or is paused). |
 | `POST /cameras/{id}/restore` | Force `restore()`: put the camera back into recording. |
-| `GET /cameras/{id}/wifi` | Hotspot SSID, passphrase, Home Assistant's `static_address` (with the subnet's prefix), the camera's `subnet`, the `camera` address, and `gateway` (always `null`). **Token API only.** |
+| `GET /cameras/{id}/wifi` | Hotspot SSID, passphrase, Home Assistant's `static_address` (with the subnet's prefix), the camera's `subnet`, the `camera` address, and `gateway` (always `null`). `static_address`, `subnet` and `camera` are `null` when the camera has no IP set: there is nothing to join, but the `interface` is still there for the kill switch. **Token API only.** |
 | `GET /cameras/{id}/overlap` | The last camera-network check (runs one if there is none). Hotspot cameras only. |
 | `POST /cameras/{id}/overlap` | Run the check now: does the camera's network overlap a network Home Assistant is on, or Home Assistant's internal networks? Body: `{}` (anything else is ignored). The report: `result` (`no_overlap`, `subnet_overlap`, or `network_unknown` while the Supervisor has not yet given Home Assistant's networks; anything but `no_overlap` is `blocked`), `blocked`, `subnet`, `camera`, `home_address`, `static_address`, `home_networks`, `conflicts` and a `message` for people. |
 | `POST /hint` | Arrival hint: poll every 3 s for 5 minutes. Body: `{"camera": "<id>"}` or `{}` for all. |
