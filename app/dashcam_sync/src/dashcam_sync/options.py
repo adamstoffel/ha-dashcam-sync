@@ -186,27 +186,30 @@ def load_options(path: Path) -> tuple[AppOptions, dict[str, str]]:
     return parse_options(raw), invalid_camera_entries(raw)
 
 
+HOTSPOT_NEEDS_IP = (
+    "a hotspot camera needs its IP address on its own Wi-Fi, like 192.168.1.254 "
+    "(the camera's app or manual shows it)"
+)
+
+
 def network_problem(cam: CameraOptions) -> str | None:
     """Why a hotspot camera's subnet and addresses do not fit together, if they do not."""
     from .errors import ConfigError
-    from .netblock import camera_network, parse_host_address, parse_subnet
+    from .netblock import camera_network
 
-    if cam.host and not cam.camera_ip:
+    if not cam.host:
+        # The camera's network, Home Assistant's address on it and the overlap check all
+        # come from it: a guessed address could refuse a camera whose network is clear,
+        # or join the wrong network.
+        return HOTSPOT_NEEDS_IP
+    if not cam.camera_ip:
         # Home Assistant joins with no DNS: a name could not be looked up there, and the
         # network check needs the address.
         return (
             f"a hotspot camera's address must be an IPv4 address like 192.168.1.254, not {cam.host}"
         )
     try:
-        if cam.camera_ip:
-            camera_network(cam.camera_ip, cam.subnet, cam.static_address)
-        else:  # the camera's address is detected later: check what is set
-            if cam.subnet:
-                network = parse_subnet(cam.subnet)
-                if cam.static_address and parse_host_address(cam.static_address) not in network:
-                    return f"Home Assistant's address {cam.static_address} is outside {network}"
-            elif cam.static_address:
-                parse_host_address(cam.static_address)
+        camera_network(cam.camera_ip, cam.subnet, cam.static_address)
     except ConfigError as err:
         return str(err)
     return None

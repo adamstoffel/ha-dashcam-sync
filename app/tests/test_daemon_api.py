@@ -16,6 +16,7 @@ from aiohttp import web
 import dashcam_sync.daemon as daemon_mod
 from dashcam_sync.daemon import Daemon, DaemonConfig
 from dashcam_sync.engine import Timing
+from dashcam_sync.errors import ConfigError
 from dashcam_sync.netblock import camera_network, check_overlap
 from dashcam_sync.network import Interface, parse_interfaces
 from dashcam_sync.supervisor import (
@@ -579,6 +580,33 @@ async def test_a_camera_still_on_its_wifi_keeps_its_network(stack: Stack) -> Non
     assert status == 200
     hot = await stack.daemon.run_overlap_check("hot")
     assert not hot.blocked and hot.conflicts == []
+
+
+async def test_a_hotspot_camera_without_its_ip_is_never_guessed(stack: Stack) -> None:
+    """The camera's network is worked out from its IP. A guessed address (the first probe
+    candidate) could refuse a camera whose real network is clear and take its Wi-Fi down,
+    or have Home Assistant join with an address on the wrong network."""
+    await stack.daemon.update_raw_options(at("192.168.1.254"))
+    on_wifi(stack, "192.168.1.10/24", "CAM", "192.168.169.254/24")  # really on 192.168.169.x
+    await stack.daemon.run_overlap_check("hot")  # an overlap, from the IP once set
+    # Set up in the Configuration tab with no IP:
+    await stack.daemon.update_raw_options(lambda raw: raw["cameras"][-1].pop("host"))
+    with pytest.raises(ConfigError, match="needs its IP address"):
+        await stack.daemon.run_overlap_check("hot")
+    assert "hot" not in stack.daemon.overlap  # the earlier report does not linger
+    assert stack.daemon.route_unsafe == {}  # never taken down on a guess
+    reasons = stack.daemon.blocked_reasons("hot")
+    assert reasons == [
+        "a hotspot camera needs its IP address on its own Wi-Fi, like 192.168.1.254 "
+        "(the camera's app or manual shows it)"
+    ]
+    assert "address" not in stack.daemon.join_profile(stack.daemon.options.cameras[-1])
+    status, err = await stack.post(
+        "/api/v1/wizard/camera",
+        {"id": "second", "name": "Second", "connection": "hotspot", "interface": "wlan1",
+         "ssid": "CAM2", "wifi_password": "pw", "host": ""},
+    )  # fmt: skip
+    assert status == 400 and err["error"].startswith("A hotspot camera needs its IP address")
 
 
 async def test_a_joined_camera_whose_network_overlaps_is_taken_down(stack: Stack) -> None:
@@ -1315,7 +1343,8 @@ async def test_a_lan_camera_cannot_be_joined(stack: Stack) -> None:
 async def test_editing_a_camera_without_the_password_keeps_it(stack: Stack) -> None:
     await _hotspot(stack)
     body = {"id": "hot", "name": "Hot 2", "connection": "hotspot", "interface": "wlan0",
-            "ssid": "CAM2", "wifi_password": "", "driver": "auto", "enabled": True}  # fmt: skip
+            "ssid": "CAM2", "wifi_password": "", "host": "192.168.200.1", "driver": "auto",
+            "enabled": True}  # fmt: skip
     status, _ = await stack.post("/api/v1/wizard/camera", body)
     assert status == 200
     cam = stack.daemon.options.camera("hot")
@@ -1431,7 +1460,8 @@ async def test_panel_edits_apply_at_once_under_the_real_supervisor(
         api = f"http://127.0.0.1:{daemon.bound_port(0)}"
         headers = {"Authorization": f"Bearer {TOKEN}"}
         body = {"id": "hot", "name": "Hot", "connection": "hotspot", "interface": "wlan0",
-                "ssid": "CAM", "wifi_password": "pw", "driver": "auto", "enabled": True}  # fmt: skip
+                "ssid": "CAM", "wifi_password": "pw", "host": "192.168.200.1", "driver": "auto",
+                "enabled": True}  # fmt: skip
         async with aiohttp.ClientSession(headers=headers) as http:
             async with http.post(f"{api}/api/v1/wizard/camera", json=body) as r:
                 assert r.status == 200

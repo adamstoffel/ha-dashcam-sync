@@ -71,7 +71,7 @@ Normally you do nothing: the app generates a token and hands it to Home Assistan
 | `ipv4` | `static` (default): Home Assistant takes a fixed address on the camera's network, with no gateway and no DNS. `auto` is for an interface you set up yourself; the automatic join always uses a static address, because a DHCP profile would also take the camera's gateway and DNS. |
 | `subnet` | The camera's own Wi-Fi network, for example `192.168.200.0/24`. Empty: the /24 around the camera's address. It must not overlap any network Home Assistant is on (see *The camera's network* below). |
 | `static_address` | Home Assistant's address on the camera's network, for example `192.168.200.254`. Empty: the highest free address in the subnet. |
-| `host` | The camera's IP (for a hotspot camera, its address on its own network, for example `192.168.200.1`) or hostname; empty means auto-detect. |
+| `host` | The camera's IP. A hotspot camera needs it (its address on its own Wi-Fi, for example `192.168.200.1`): the camera's network and Home Assistant's address on it come from it, so it is never guessed, and a hotspot camera without it stays paused. A LAN camera can use a hostname, or leave it empty to auto-detect. |
 | `driver` | Force a driver, or `auto`. |
 | `enabled` | Pause one camera without deleting it. |
 | `sync_mode` | Override the default sync mode for this camera. |

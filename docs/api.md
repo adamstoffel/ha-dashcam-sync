@@ -27,7 +27,7 @@ Push messages (`{"type": ..., "ts": ..., "rev": ...}`):
 | `clip` | `camera`, `clip`, `event_clip`, `thumbnail` | A clip finished downloading and post-processing. |
 | `session` | `camera`, `result` (`sync_completed` or `sync_failed`), `clips`, `bytes` or `reason`, `error` | A sync session ended. |
 | `safety` | `route_unsafe` (camera ids) | The default route moved onto a hotspot interface: disconnect the Wi-Fi. |
-| `overlap` | `camera`, `report` | The camera-network check result changed. |
+| `overlap` | `camera`, `report` | The camera-network check result changed. `report` is `null` when the camera's network can no longer be worked out (its IP was removed, say) and the earlier report was dropped. |
 | `scan_wifi` | `interface`, `request` | The wizard wants the networks an interface can see; the integration answers with `POST /wizard/wifi-scan-result`. |
 | `join_wifi` | `camera` | The panel asked Home Assistant to join this hotspot camera's Wi-Fi; the integration answers with `POST /cameras/{id}/join-result`. |
 | `migration` | the `job` fields of `GET /storage/migration` | Progress of a clip move, once per clip and at the end. |

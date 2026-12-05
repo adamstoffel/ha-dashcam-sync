@@ -22,6 +22,7 @@ def cam(**kw: object) -> dict[str, object]:
         "connection": "hotspot",
         "interface": "wlan0",
         "ssid": "DASH",
+        "host": "192.168.200.1",
         "driver": "auto",
         "enabled": True,
     }
@@ -89,9 +90,15 @@ def test_validation_rules() -> None:
             "cameras": [
                 cam(id="a", interface=None),
                 cam(id="b", ssid=None, interface="wlan1"),
-                cam(id="c", connection="lan"),
+                cam(id="c", connection="lan", host=None),
                 cam(id="d", static_address="bad", interface="wlan2"),
-                cam(id="e", static_address="192.168.1.253/30", interface="wlan3"),
+                cam(
+                    id="e",
+                    host="192.168.1.254",
+                    static_address="192.168.1.253/30",
+                    interface="wlan3",
+                ),
+                cam(id="k", host=None, interface="wlan6"),
                 cam(id="g", connection="lan", host="10.0.0.9"),
                 cam(id="h", host="dashcam.example", interface="wlan4"),
                 cam(id="i", host="192.168.200.1:80", interface="wlan5"),
@@ -111,6 +118,11 @@ def test_validation_rules() -> None:
         "a hotspot camera's address must be an IPv4 address like 192.168.1.254, not dashcam.example"
     ]
     assert "i" not in problems and "j" not in problems
+    # Its network, and Home Assistant's address on it, come from its IP: never guessed.
+    assert problems["k"] == [
+        "a hotspot camera needs its IP address on its own Wi-Fi, like 192.168.1.254 "
+        "(the camera's app or manual shows it)"
+    ]
 
 
 def test_only_one_hotspot_camera_per_interface() -> None:

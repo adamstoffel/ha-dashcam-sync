@@ -3,7 +3,7 @@
 ## 2026.12.0b1
 
 - **A hotspot camera's network must be its own.** A camera whose network overlaps a network Home Assistant is on is refused by the wizard, or paused with a repair issue, and never joined; the message names the networks that clash. Change the camera's network in its own app, then its IP here. If your camera shares your home network's range (often 192.168.0.x or 192.168.1.x), it pauses after this update until you do.
-- New camera options: **Camera subnet** and **Home Assistant address** (in the wizard's Details step). The old `addressing` option is ignored.
+- New camera options: **Camera subnet** and **Home Assistant address** (in the wizard's Details step). The old `addressing` option is ignored. A hotspot camera needs its IP set (the wizard always asked for it); it is never guessed.
 - The Wi-Fi password can be shown while typing it, joining is retried, and a failed join says whether the camera refused the password or is out of range.
 - Releases are published by hand, and the app store offers a version only once its images exist.
 

@@ -51,7 +51,9 @@ configuration:
       host:
         name: Camera address
         description: >-
-          The camera's IP on its own network, for example 192.168.200.1. Leave empty to detect it.
+          The camera's IP: for a hotspot camera its address on its own Wi-Fi, for example
+          192.168.200.1 (required: it sets the camera's network); for a LAN camera, leave empty to
+          detect it.
       driver:
         name: Driver
         description: Force a driver, or leave on auto to detect the camera family.

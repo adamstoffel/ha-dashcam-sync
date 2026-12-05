@@ -23,8 +23,6 @@ from aiohttp import web
 
 from . import API_VERSION, __version__
 from .catalog import TARGET_LOCAL, TARGET_NETWORK, Catalog
-from .detect import candidate_hosts
-from .drivers import DRIVER_BY_NAME
 from .engine import CameraWorker, SyncContext, Timing
 from .errors import ConfigError
 from .events import EventBus
@@ -38,9 +36,11 @@ from .netblock import (
 )
 from .network import NetworkMonitor, camera_reachable
 from .options import (
+    HOTSPOT_NEEDS_IP,
     AppOptions,
     CameraOptions,
     invalid_camera_entries,
+    network_problem,
     parse_options,
     validate_cameras,
 )
@@ -748,26 +748,15 @@ class Daemon:
                     _LOGGER.debug("Overlap check skipped for %s: %s", cam.id, err)
             await asyncio.sleep(30)
 
-    def camera_ip(self, cam: CameraOptions) -> str | None:
-        if cam.host:
-            return cam.host.rsplit(":", 1)[0] if cam.host.count(":") == 1 else cam.host
-        cached = self.cat.kv_get(f"driver:{cam.id}")
-        if cached and cached.get("host"):
-            return str(cached["host"]).split(":")[0]
-        if cam.driver != "auto":
-            return (
-                DRIVER_BY_NAME[cam.driver].default_hosts[0]
-                if (DRIVER_BY_NAME[cam.driver].default_hosts)
-                else None
-            )
-        hosts = candidate_hosts(None)
-        return hosts[0] if hosts else None
-
     def network_for(self, cam: CameraOptions, camera_ip: str | None = None) -> CameraNetwork:
-        """The camera's network and Home Assistant's address on it, from the options."""
-        ip = camera_ip or self.camera_ip(cam)
+        """The camera's network and Home Assistant's address on it, from the options.
+
+        Only the IP set for the camera is used, never a guess such as a driver's usual
+        address: the overlap check and Home Assistant's address both depend on it.
+        """
+        ip = camera_ip or cam.camera_ip
         if not ip:
-            raise ConfigError("the camera's address is not known yet")
+            raise ConfigError(network_problem(cam) or HOTSPOT_NEEDS_IP)
         return camera_network(ip, cam.subnet, cam.static_address)
 
     def home_networks(self, cam: CameraOptions | None = None) -> list[Any]:
@@ -829,7 +818,15 @@ class Daemon:
             raise ConfigError(f"unknown camera {camera_id}")
         if cam.connection != "hotspot":
             raise ConfigError("the network check only applies to hotspot cameras")
-        report = self.overlap_report(cam)
+        try:
+            report = self.overlap_report(cam)
+        except ConfigError:
+            # Nothing to check (its options say why): an earlier report must not linger,
+            # in the panel or behind the kill switch.
+            if self.overlap.pop(camera_id, None) is not None:
+                self.bus.publish("overlap", camera=camera_id, report=None)
+                self._check_route_safety()
+            raise
         previous = self.overlap.get(camera_id)
         self.overlap[camera_id] = report
         self.overlap_checked[camera_id] = time.time()

@@ -828,7 +828,7 @@ async def wizard_save_camera(request: web.Request) -> web.Response:
     except ValueError as err:
         return _error(400, _invalid(err))
     problem = network_problem(cam) if cam.connection == "hotspot" else None
-    if problem:  # a host name, or a subnet and addresses that do not fit together
+    if problem:  # no IP, a host name, or a subnet and addresses that do not fit together
         return _error(400, problem[0].upper() + problem[1:])
     if cam.host:
         await _camera_host(d, cam.host)
@@ -836,11 +836,9 @@ async def wizard_save_camera(request: web.Request) -> web.Response:
     if cam.connection == "hotspot":
         # Only a camera on a network of its own is supported: refuse one that overlaps
         # a network Home Assistant is on, and say which, before anything is saved.
-        ip = cam.camera_ip  # a camera found by detection later is checked then
-        if ip:
-            report = d.overlap_report(cam, ip)
-            if report.blocked:
-                return _error(400, report.message())
+        report = d.overlap_report(cam, cam.camera_ip)
+        if report.blocked:
+            return _error(400, report.message())
 
     def mutate(raw: dict[str, Any]) -> None:
         cams = raw.setdefault("cameras", [])
