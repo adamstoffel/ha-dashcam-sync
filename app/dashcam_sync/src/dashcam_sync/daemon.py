@@ -143,6 +143,8 @@ class Daemon:
         # repair says so until the camera's network is checked again and passes, or Home
         # Assistant is back on its Wi-Fi (taking the Wi-Fi down ends the overlap itself).
         # Kept in the catalog: after a restart nothing live shows the clash any more.
+        # This map, ``workers``, ``overlap`` and ``route_unsafe`` are replaced, never
+        # changed in place: the status is built from them on a worker thread.
         self.taken_down: dict[str, dict[str, Any]] = {}
         self.last_purge: dict[str, Any] | None = None
         self._tasks: list[asyncio.Task[None]] = []
@@ -456,20 +458,24 @@ class Daemon:
     def _sync_workers(self) -> None:
         """Hot reload: add, update and remove camera workers without a restart."""
         wanted = {c.id: c for c in self.options.cameras}
-        for cam_id in list(self.workers):
+        workers = dict(self.workers)  # replaced, never changed in place (see __init__)
+        for cam_id in list(workers):
             if cam_id not in wanted:
-                removed = self.workers.pop(cam_id)
+                removed = workers.pop(cam_id)
                 task = asyncio.create_task(removed.stop())
                 self._background.add(task)
                 task.add_done_callback(self._background.discard)
+        created: list[CameraWorker] = []
         for cam_id, cam in wanted.items():
-            existing = self.workers.get(cam_id)
+            existing = workers.get(cam_id)
             if existing is None:
-                created = CameraWorker(self._context(), cam)
-                self.workers[cam_id] = created
-                created.start()
+                workers[cam_id] = CameraWorker(self._context(), cam)
+                created.append(workers[cam_id])
             else:
                 existing.update(cam)
+        self.workers = workers
+        for worker in created:
+            worker.start()
 
     def _context(self) -> SyncContext:
         assert self.session is not None and self.flags is not None and self.post is not None
@@ -640,12 +646,13 @@ class Daemon:
     def _set_taken_down(self, camera_id: str, clash: dict[str, Any] | None) -> None:
         """Record why a camera's Wi-Fi was taken down (``None`` clears it), and keep it."""
         if clash is None:
-            if self.taken_down.pop(camera_id, None) is None:
+            if camera_id not in self.taken_down:
                 return
+            self.taken_down = {k: v for k, v in self.taken_down.items() if k != camera_id}
         elif self.taken_down.get(camera_id) == clash:
             return
         else:
-            self.taken_down[camera_id] = clash
+            self.taken_down = {**self.taken_down, camera_id: clash}
         if self.catalog is not None:
             self.catalog.kv_set(TAKEN_DOWN_KEY, self.taken_down)
 
@@ -760,8 +767,7 @@ class Daemon:
                     },
                 )
         if unsafe != self.route_unsafe:
-            self.route_unsafe.clear()
-            self.route_unsafe.update(unsafe)
+            self.route_unsafe = unsafe
             self.bus.publish("safety", route_unsafe=sorted(self.route_unsafe))
 
     async def verify_router(self) -> bool:
@@ -911,12 +917,13 @@ class Daemon:
         except ConfigError:
             # Nothing to check (its options say why): an earlier report must not linger,
             # in the panel or behind the kill switch.
-            if self.overlap.pop(camera_id, None) is not None:
+            if camera_id in self.overlap:
+                self.overlap = {k: v for k, v in self.overlap.items() if k != camera_id}
                 self.bus.publish("overlap", camera=camera_id, report=None)
                 self._check_route_safety()
             raise
         previous = self.overlap.get(camera_id)
-        self.overlap[camera_id] = report
+        self.overlap = {**self.overlap, camera_id: report}
         self.overlap_checked[camera_id] = time.time()
         if not report.blocked and self.route_unsafe.get(camera_id) != "subnet_overlap":
             self._set_taken_down(camera_id, None)  # checked again and clear: the repair goes

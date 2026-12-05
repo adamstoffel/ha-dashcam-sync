@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import ipaddress
 import json
+import threading
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,10 +17,11 @@ from aiohttp import web
 
 import dashcam_sync.daemon as daemon_mod
 from dashcam_sync.daemon import Daemon, DaemonConfig
-from dashcam_sync.engine import Timing
+from dashcam_sync.engine import CameraStatus, Timing
 from dashcam_sync.errors import ConfigError
-from dashcam_sync.netblock import camera_network, check_overlap
+from dashcam_sync.netblock import CameraNetwork, camera_network, check_overlap
 from dashcam_sync.network import Interface, parse_interfaces
+from dashcam_sync.options import AppOptions
 from dashcam_sync.supervisor import (
     FileOptionsStore,
     SupervisorClient,
@@ -752,6 +755,70 @@ async def test_the_repair_outlasts_an_app_restart(tmp_path: Path, cleared_by: st
         assert repair(daemon) is None
     finally:
         await daemon.stop()
+
+
+PAUSE_HERE: contextvars.ContextVar[bool] = contextvars.ContextVar("pause_here", default=False)
+
+
+def _pause_inside(
+    monkeypatch: pytest.MonkeyPatch, cls: type, name: str
+) -> tuple[threading.Event, threading.Event]:
+    """Pause the status read marked by ``PAUSE_HERE`` (on its worker thread) the first
+    time it calls ``cls.name``, until released."""
+    started, release = threading.Event(), threading.Event()
+    real = getattr(cls, name)
+
+    def paused(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if PAUSE_HERE.get() and not started.is_set():
+            started.set()
+            release.wait(5)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(cls, name, paused)
+    return started, release
+
+
+@pytest.mark.parametrize("change", ["workers", "overlap", "taken_down"])
+async def test_the_status_is_built_while_the_maps_it_reads_change(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """The status is built on a worker thread while the event loop adds cameras, reports
+    and clashes. Changed in place under it, the read failed ("dictionary changed size
+    during iteration"), and with it the status that carries the kill-switch flags."""
+    d = stack.daemon
+    await d.update_raw_options(at("192.168.200.1"))
+    await d.update_raw_options(lambda raw: raw["cameras"][-1].update({"enabled": False}))
+    home_network(stack, "192.168.200.10/24")
+    clash = {"subnet": "192.168.200.0/24", "conflicts": ["192.168.200.0/24 (home network)"]}
+    second = {"id": "second", "name": "Second", "connection": "hotspot", "interface": "wlan1",
+              "ssid": "CAM2", "host": "192.168.201.1", "enabled": False}  # fmt: skip
+    van = {"id": "van", "name": "Van", "connection": "lan", "host": stack.cam.host,
+           "driver": "auto", "enabled": True}  # fmt: skip
+    if change == "workers":  # status_payload's camera list, then issues()
+        started, release = _pause_inside(monkeypatch, CameraStatus, "as_dict")
+    elif change == "overlap":  # issues() names each blocked report
+        assert (await d.run_overlap_check("hot")).blocked
+        started, release = _pause_inside(monkeypatch, CameraNetwork, "describe")
+    else:  # issues() names each clash behind a takedown
+        d._set_taken_down("hot", clash)
+        started, release = _pause_inside(monkeypatch, AppOptions, "camera")
+
+    async def read() -> dict[str, Any]:
+        PAUSE_HERE.set(True)  # this task only: to_thread carries it to the worker thread
+        return await d.status_with_rev()
+
+    reading = asyncio.ensure_future(read())
+    assert await asyncio.to_thread(started.wait, 5)
+    if change == "workers":
+        await d.update_raw_options(lambda raw: raw["cameras"].append(van))
+    elif change == "overlap":
+        await d.update_raw_options(lambda raw: raw["cameras"].append(second))
+        await d.run_overlap_check("second")
+    else:
+        d._set_taken_down("second", clash)
+    release.set()
+    status = await reading
+    assert "car" in status["cameras"] and isinstance(status["issues"], list)
 
 
 def test_stored_clashes_the_repair_cannot_show_are_dropped() -> None:
