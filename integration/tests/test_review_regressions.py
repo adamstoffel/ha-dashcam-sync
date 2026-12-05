@@ -298,6 +298,38 @@ async def test_a_newer_safety_push_overrides_the_flags_in_a_status_answer(
     assert coordinator.data["route_unsafe"] == (["family_car"] if taken_down else [])
 
 
+async def test_a_safety_push_during_the_clip_lookup_still_wins(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """A status read also looks up a camera's newest event clip; a push that arrives
+    during that lookup is newer than the answer too, and must win over it."""
+    coordinator = loaded.runtime_data.coordinator
+    answer = {**copy.deepcopy(fake_api.status), "rev": 10, "route_unsafe": ["family_car"]}
+    answer["cameras"]["family_car"]["last_event_clip"] = "2026-11-22T11:00:00+00:00"  # new
+    real_clips = fake_api.async_clips
+    pushed = False
+
+    async def clips_with_a_push_in_flight(**filters: object) -> list:
+        nonlocal pushed
+        if not pushed:
+            pushed = True
+            fake_api.push({"type": "safety", "rev": 11, "route_unsafe": []})
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return await real_clips(**filters)
+
+    with (
+        patch("custom_components.dashcam_sync.async_disconnect") as disconnect,
+        patch.object(fake_api, "async_status", AsyncMock(return_value=answer)),
+        patch.object(fake_api, "async_clips", clips_with_a_push_in_flight),
+    ):
+        await coordinator.async_force_refresh()
+        await hass.async_block_till_done()
+    assert pushed  # the lookup ran, with the push arriving during it
+    disconnect.assert_not_awaited()
+    assert coordinator.data["route_unsafe"] == []
+
+
 @pytest.mark.parametrize(("push_rev", "wins"), [(9, False), (10, False), (11, True)])
 async def test_only_pushes_numbered_after_the_status_answer_override_it(
     hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi, push_rev: int, wins: bool

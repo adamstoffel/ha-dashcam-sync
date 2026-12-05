@@ -82,17 +82,19 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
         pushed: list[Payload] = []
         self._in_flight.append(pushed)
         try:
-            data = await self.api.async_status()
-        except DashcamSyncAuthError as err:
-            raise ConfigEntryAuthFailed from err
-        except DashcamSyncConnectionError as err:
-            raise UpdateFailed(f"cannot reach the Dashcam Sync app: {err}") from err
-        except DashcamSyncError as err:
-            raise UpdateFailed(str(err)) from err
+            try:
+                data = await self.api.async_status()
+            except DashcamSyncAuthError as err:
+                raise ConfigEntryAuthFailed from err
+            except DashcamSyncConnectionError as err:
+                raise UpdateFailed(f"cannot reach the Dashcam Sync app: {err}") from err
+            except DashcamSyncError as err:
+                raise UpdateFailed(str(err)) from err
+            await self._async_refresh_latest_events(data)
         finally:
+            # Kept until the last await: a push during the clip lookup is newer too.
             self._in_flight = [p for p in self._in_flight if p is not pushed]
         data = self._newer_of(data, pushed)
-        await self._async_refresh_latest_events(data)
         # Read because the push socket is down or quiet: its safety pushes may never come.
         self._take_down_unsafe(data.get("route_unsafe"))
         return data
