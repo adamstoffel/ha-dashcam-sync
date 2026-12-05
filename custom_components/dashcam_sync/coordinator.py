@@ -115,6 +115,8 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
             elif kind == "camera":
                 cameras = {**answer.get("cameras", {}), message["camera"]: message["status"]}
                 answer = {**answer, "cameras": cameras}
+            elif kind == "safety":
+                answer = {**answer, "route_unsafe": message["route_unsafe"]}
             else:
                 answer = {**answer, **message["hub"]}
         return answer
@@ -251,7 +253,14 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
         elif kind == "session":
             self._dispatch(message)
         elif kind == "safety":
-            self._take_down_unsafe(message.get("route_unsafe"))
+            flags = message.get("route_unsafe")
+            if isinstance(flags, list):
+                # Kept like any other pushed state: a status read in flight that is older
+                # than this push must not bring back a flag it has cleared.
+                safety = {"type": "safety", "rev": message.get("rev"), "route_unsafe": flags}
+                self._note_push(safety)
+                self.async_set_updated_data({**data, "route_unsafe": flags})
+                self._take_down_unsafe(flags)
             self.hass.async_create_task(self.async_force_refresh(immediate=False))
         elif kind == "scan_wifi":
             interface, request = message.get("interface"), message.get("request")

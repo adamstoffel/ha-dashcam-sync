@@ -101,7 +101,8 @@
     },
     "abort": {
       "no_hotspot_cameras": "No hotspot camera is set up in the app yet.",
-      "app_unavailable": "The Dashcam Sync app did not answer. Is it running?"
+      "app_unavailable": "The Dashcam Sync app did not answer. Is it running?",
+      "app_outdated": "The Dashcam Sync app is an older release that sends a Wi-Fi profile this integration cannot apply safely. Update the app, then join the camera again."
     }
   },
   "entity": {

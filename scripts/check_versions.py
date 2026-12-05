@@ -85,8 +85,22 @@ def check(tag: str | None) -> list[str]:
 
 
 def set_store(version: str) -> bool:
-    """Make config.yaml offer ``version``. False when it already offers it or a newer one."""
+    """Make config.yaml offer ``version``. False when it already offers it or a newer one.
+
+    Raises ``ValueError`` when ``version`` is ahead of the release version in this
+    checkout: the release job starts from the newest ``main``, which may have moved back
+    (a reverted version bump) since its gates ran, and the store must never lead it.
+    """
     order(version)  # validates
+    found = collect()
+    if len(set(found.values())) != 1:
+        raise ValueError(f"release versions disagree: {found}")
+    release = next(iter(found.values()))
+    if order(version) > order(release):
+        raise ValueError(
+            f"{version} is ahead of the release version {release} in this checkout: "
+            "the app store must never offer a version main does not carry"
+        )
     if order(store_version()) >= order(version):
         return False
     text = CONFIG.read_text()
@@ -96,7 +110,11 @@ def set_store(version: str) -> bool:
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--set-store"] and len(argv) == 2:
-        changed = set_store(argv[1].removeprefix("v"))
+        try:
+            changed = set_store(argv[1].removeprefix("v"))
+        except ValueError as err:
+            print(f"ERROR: {err}")
+            return 1
         print(f"app store version: {store_version()}" + ("" if changed else " (unchanged)"))
         return 0
     problems = check(argv[0] if argv else None)

@@ -108,6 +108,26 @@ def test_profile_from_api() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"static_address": "192.168.0.254/32", "gateway": "192.168.0.1"},  # an older app
+        {"static_address": "192.168.0.254/32"},  # no network to route to the camera on
+        {"static_address": "192.168.200.254/24", "gateway": "192.168.200.1"},
+    ],
+)
+def test_a_point_to_point_profile_is_refused(answer: dict) -> None:
+    """Applied without its gateway, an older app's /32 profile leaves no route to the
+    camera, replacing one that worked: refused instead, with what to do."""
+    with pytest.raises(wifi.UnsupportedProfile, match="Update the Dashcam Sync app"):
+        wifi.profile_from_api({"interface": "wlan0", "ssid": "CAM", **answer})
+    assert issubclass(wifi.UnsupportedProfile, ValueError)  # every caller already stops
+    # The current app sends "gateway": null with the camera's own network.
+    current = {"interface": "wlan0", "ssid": "CAM", "static_address": "192.168.200.254/24"}
+    ok = wifi.profile_from_api({**current, "gateway": None})
+    assert ok.subnet == "192.168.200.0/24"
+
+
 async def test_not_hassio_means_manual(hass: HomeAssistant) -> None:
     with pytest.raises(WifiUnavailable):
         await wifi.async_list_wifi_interfaces(hass)

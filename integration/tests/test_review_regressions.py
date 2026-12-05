@@ -267,6 +267,37 @@ async def test_a_snapshot_or_hub_push_during_a_status_read_also_wins(
     assert coordinator.data["storage"]["used_bytes"] == 123_456_789
 
 
+@pytest.mark.parametrize(("push_rev", "taken_down"), [(10, True), (11, False)])
+async def test_a_newer_safety_push_overrides_the_flags_in_a_status_answer(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi, push_rev: int, taken_down: bool
+) -> None:
+    """The answer still flags the camera, but a push numbered after it says it is safe
+    again (it rejoined on a clear network): its new connection is left alone."""
+    coordinator = loaded.runtime_data.coordinator
+    answer = {**copy.deepcopy(fake_api.status), "rev": 10, "route_unsafe": ["family_car"]}
+    real = fake_api.async_status
+    pushed = False
+
+    async def read_with_a_push_in_flight() -> dict:
+        nonlocal pushed
+        await real()
+        if not pushed:
+            pushed = True
+            fake_api.push({"type": "safety", "rev": push_rev, "route_unsafe": []})
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return answer
+
+    with (
+        patch("custom_components.dashcam_sync.async_disconnect") as disconnect,
+        patch.object(fake_api, "async_status", read_with_a_push_in_flight),
+    ):
+        await coordinator.async_force_refresh()
+        await hass.async_block_till_done()
+    assert disconnect.await_count == (1 if taken_down else 0)
+    assert coordinator.data["route_unsafe"] == (["family_car"] if taken_down else [])
+
+
 @pytest.mark.parametrize(("push_rev", "wins"), [(9, False), (10, False), (11, True)])
 async def test_only_pushes_numbered_after_the_status_answer_override_it(
     hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi, push_rev: int, wins: bool

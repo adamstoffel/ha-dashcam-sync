@@ -35,6 +35,7 @@ from .const import (
 )
 from .coordinator import DashcamSyncConfigEntry
 from .wifi import (
+    UnsupportedProfile,
     WifiLinkFailed,
     WifiUnavailable,
     async_apply_profile,
@@ -301,6 +302,8 @@ class DashcamSyncOptionsFlow(OptionsFlow):
         try:
             report = await api.async_overlap(self._camera)
             profile = profile_from_api(await api.async_wifi(self._camera))
+        except UnsupportedProfile:
+            return self.async_abort(reason="app_outdated")
         except (DashcamSyncError, KeyError, ValueError):
             return self.async_abort(reason="app_unavailable")
         placeholders = {**profile.as_placeholders(), "camera": self._camera,

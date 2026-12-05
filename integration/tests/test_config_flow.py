@@ -371,3 +371,22 @@ async def test_wifi_without_hotspot_cameras_or_app(
         result["flow_id"], {"camera": "family_car"}
     )
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "app_unavailable"
+
+
+async def test_wifi_from_an_older_app_says_to_update_it(
+    hass: HomeAssistant, fake_api: FakeApi, loaded: MockConfigEntry
+) -> None:
+    """An older app's point-to-point profile is never written over a working one."""
+    fake_api.options = {"cameras": [{"id": "family_car", "connection": "hotspot"}]}
+    fake_api.wifi = {**fake_api.wifi, "static_address": "192.168.0.254/32",
+                     "gateway": "192.168.0.1"}  # fmt: skip
+    result = await hass.config_entries.options.async_init(loaded.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "wifi"}
+    )
+    with patch("custom_components.dashcam_sync.config_flow.async_apply_profile") as apply:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"camera": "family_car"}
+        )
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "app_outdated"
+    apply.assert_not_called()

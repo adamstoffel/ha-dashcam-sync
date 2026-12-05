@@ -45,6 +45,26 @@ def test_the_app_store_version_lags_but_never_leads(tmp_path: Path, monkeypatch:
     assert any("ahead of the release version" in p for p in versions.check(None))
 
 
+def test_the_store_job_never_offers_a_version_the_checkout_does_not_carry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The store job starts from the newest main, which may have moved back (the version
+    bump reverted) since the release's gates ran: it stops instead of pushing a
+    config.yaml ahead of main's release version."""
+    release = next(iter(set(versions.collect().values())))
+    config = tmp_path / "config.yaml"
+    config.write_text('version: "2026.1.0"\n')
+    monkeypatch.setattr(versions, "CONFIG", config)
+    with pytest.raises(ValueError, match=f"ahead of the release version {release}"):
+        versions.set_store("2099.1.0")
+    assert config.read_text() == 'version: "2026.1.0"\n'
+    assert versions.main(["--set-store", "v2099.1.0"]) == 1
+    assert "ERROR" in capsys.readouterr().out
+    assert config.read_text() == 'version: "2026.1.0"\n'
+    assert versions.main(["--set-store", f"v{release}"]) == 0  # lagging is fine
+    assert f'version: "{release}"' in config.read_text()
+
+
 def test_a_beta_sorts_before_its_release() -> None:
     assert versions.order("2026.11.0b2") < versions.order("2026.11.0") < versions.order("2026.11.1b1")
 

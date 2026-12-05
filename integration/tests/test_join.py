@@ -68,6 +68,8 @@ async def test_a_join_request_joins_and_reports_back(
         ({"list": []}, "failed", "no_adapter"),
         ({"blocked": True}, "failed", "subnet_overlap: The camera's network 192.168.0.0/24"),
         ({"app_down": True}, "failed", "app_unavailable"),
+        # An older app's point-to-point profile: never applied without its camera route.
+        ({"old_app": True}, "failed", "app_outdated"),
     ],
 )
 async def test_every_join_outcome_is_reported(
@@ -89,6 +91,9 @@ async def test_every_join_outcome_is_reported(
             raise DashcamSyncConnectionError("gone")
 
         fake_api.async_wifi = down  # type: ignore[method-assign]
+    if setup.get("old_app"):
+        fake_api.wifi = {**fake_api.wifi, "static_address": "192.168.0.254/32",
+                         "gateway": "192.168.0.1"}  # fmt: skip
     listing = setup.get("list", ADAPTER)
     list_mock = (
         AsyncMock(side_effect=listing)

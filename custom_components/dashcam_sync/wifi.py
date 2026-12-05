@@ -82,9 +82,24 @@ class WifiProfile:
         }
 
 
+class UnsupportedProfile(ValueError):
+    """The app sent a profile this release never applies (an older app's point-to-point one)."""
+
+
 def profile_from_api(wifi: dict[str, Any]) -> WifiProfile:
-    """Build the profile from the app's ``/cameras/<id>/wifi`` answer."""
+    """Build the profile from the app's ``/cameras/<id>/wifi`` answer.
+
+    An older app answers with a point-to-point profile: a /32 address with the camera as
+    its gateway. This release applies no gateway (the camera's network gets a route of
+    its own), so that profile would leave no route to the camera, in place of one that
+    worked: it is refused, and the app must be updated first.
+    """
     iface = ipaddress.ip_interface(wifi["static_address"])
+    if wifi.get("gateway") or iface.network.prefixlen == iface.max_prefixlen:
+        raise UnsupportedProfile(
+            f"the app sent a point-to-point profile ({iface}, camera {wifi.get('gateway')}) "
+            "from an older release. Update the Dashcam Sync app, then join again."
+        )
     return WifiProfile(
         interface=str(wifi["interface"]),
         ssid=str(wifi["ssid"]),
@@ -299,6 +314,8 @@ async def _profile_to_join(
     try:
         report = await api.async_overlap(camera_id)
         profile = profile_from_api(await api.async_wifi(camera_id))
+    except UnsupportedProfile as err:
+        return "failed", f"app_outdated: {err}"
     except (DashcamSyncError, KeyError, ValueError) as err:
         return "failed", f"app_unavailable: {err}"
     if report.get("blocked"):
