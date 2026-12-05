@@ -660,6 +660,108 @@ async def test_the_repair_outlasts_the_kill_switch(stack: Stack) -> None:
     assert repair() is None
 
 
+async def test_the_kill_switch_counts_the_route_to_an_old_profiles_gateway(stack: Stack) -> None:
+    """An older point-to-point profile (192.168.0.254/32, the camera at 192.168.0.1 as its
+    gateway) reaches the camera through a host route of its own: that route counts."""
+    await stack.daemon.update_raw_options(at("192.168.200.1"))
+    eth0 = Interface(
+        "eth0", "ethernet", True, True, True, ["192.168.0.10/25"], "192.168.0.126", True
+    )
+
+    def wlan0(address: str, gateway: str) -> Interface:
+        return Interface("wlan0", "wireless", True, True, False, [address], gateway, True, "CAM")
+
+    def repair() -> dict[str, Any]:
+        [issue] = [i for i in stack.daemon.issues() if i["key"] == "subnet_overlap"]
+        return issue
+
+    stack.daemon.network.set_interfaces([eth0, wlan0("192.168.0.254/32", "192.168.0.1")])
+    stack.daemon._check_route_safety()
+    assert stack.daemon.route_unsafe == {"hot": "subnet_overlap"}
+    assert repair()["placeholders"] == {
+        "subnet": "192.168.0.254/32, 192.168.0.1/32",
+        "conflicts": ["192.168.0.0/25 (home network)"],
+    }
+    # Address and gateway both inside the home network: one clash, named once.
+    stack.daemon.network.set_interfaces([eth0, wlan0("192.168.0.100/32", "192.168.0.1")])
+    stack.daemon._check_route_safety()
+    assert repair()["placeholders"]["conflicts"] == ["192.168.0.0/25 (home network)"]
+    # A gateway inside the adapter's own network adds nothing.
+    cam = stack.daemon.options.camera("hot")
+    assert cam is not None
+    stack.daemon.network.set_interfaces([eth0, wlan0("192.168.200.100/24", "192.168.200.1")])
+    assert stack.daemon.live_networks(cam) == [ipaddress.IPv4Network("192.168.200.0/24")]
+
+
+@pytest.mark.parametrize("cleared_by", ["a passing check", "a verified rejoin"])
+async def test_the_repair_outlasts_an_app_restart(tmp_path: Path, cleared_by: str) -> None:
+    """Restarted with the camera's Wi-Fi still down, nothing live shows the clash, and a
+    paused camera is not checked again on its own: the repair is kept until it is cleared."""
+    data = tmp_path / "data"
+    data.mkdir()
+    paused = {"id": "hot", "name": "Hot", "connection": "hotspot", "interface": "wlan0",
+              "ssid": "CAM", "host": "192.168.200.1", "driver": "novatek", "enabled": False}  # fmt: skip
+    (data / "options.json").write_text(json.dumps({"cameras": [paused]}), "utf-8")
+    cfg = DaemonConfig(
+        data_dir=data, media_root=tmp_path, share_root=tmp_path, api_port=0, ui_port=0,
+        bind_host="127.0.0.1", use_supervisor=False, api_token=TOKEN,
+    )  # fmt: skip
+
+    def network(daemon: Daemon, home: str, wifi: str | None) -> None:
+        eth0 = Interface("eth0", "ethernet", True, True, True, [home], "192.168.1.1", True)
+        wlan0 = Interface("wlan0", "wireless", True, False, False)
+        if wifi:
+            wlan0 = Interface("wlan0", "wireless", True, True, False, [wifi], None, True, "CAM")
+        daemon.network.set_interfaces([eth0, wlan0])
+        daemon._check_route_safety()
+
+    def repair(daemon: Daemon) -> dict[str, Any] | None:
+        return next((i for i in daemon.issues() if i["key"] == "subnet_overlap"), None)
+
+    daemon = Daemon(cfg)
+    await daemon.start()
+    try:
+        network(daemon, "192.168.200.10/24", "192.168.200.254/24")
+        assert daemon.route_unsafe == {"hot": "subnet_overlap"}
+    finally:
+        await daemon.stop()
+
+    # The integration took the Wi-Fi down; the app restarts.
+    daemon = Daemon(cfg)
+    await daemon.start()
+    try:
+        network(daemon, "192.168.200.10/24", None)
+        kept = repair(daemon)
+        assert kept is not None and kept["placeholders"] == {
+            "subnet": "192.168.200.0/24", "conflicts": ["192.168.200.0/24 (home network)"]
+        }  # fmt: skip
+        if cleared_by == "a passing check":
+            network(daemon, "10.0.0.2/24", None)
+            assert not (await daemon.run_overlap_check("hot")).blocked
+        else:
+            daemon.set_join_result("hot", "joined", None)
+        assert repair(daemon) is None
+    finally:
+        await daemon.stop()
+
+    # Cleared stays cleared.
+    daemon = Daemon(cfg)
+    await daemon.start()
+    try:
+        network(daemon, "10.0.0.2/24", None)
+        assert repair(daemon) is None
+    finally:
+        await daemon.stop()
+
+
+def test_stored_clashes_the_repair_cannot_show_are_dropped() -> None:
+    """A stored value from an older or damaged catalog never stops the app."""
+    clash = {"subnet": "192.168.200.0/24", "conflicts": ["192.168.200.0/24 (home network)"]}
+    assert daemon_mod._clashes(None) == {} and daemon_mod._clashes([clash]) == {}
+    stored = {"hot": clash, "a": "junk", "b": {"subnet": 1, "conflicts": []}, "c": {"subnet": "x"}}
+    assert daemon_mod._clashes(stored) == {"hot": clash}
+
+
 async def test_a_refused_network_is_never_offered_as_a_profile(stack: Stack) -> None:
     """Typed in by hand, the profile would put Home Assistant on a network that overlaps
     one it is on: the panel gets the refusal instead of the address."""

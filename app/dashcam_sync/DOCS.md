@@ -168,7 +168,7 @@ After joining, the app confirms the default route is still on the wired interfac
 
 - the camera wizard will not save it, and says which networks clash;
 - a camera set up another way (the Configuration tab, an older version) is paused, with a **paused: its network overlaps yours** repair in Home Assistant and a notice in the panel;
-- Home Assistant does not join its Wi-Fi, and if it is already joined (a profile from an older version, say), it takes that Wi-Fi interface down until the overlap is fixed. This is judged on the network Home Assistant is actually on with the camera, whether the camera is paused or not, and even if its options were changed since it joined.
+- Home Assistant does not join its Wi-Fi, and if it is already joined (a profile from an older version, say), it takes that Wi-Fi interface down until the overlap is fixed. This is judged on the network Home Assistant is actually on with the camera, whether the camera is paused or not, and even if its options were changed since it joined. The repair stays after the Wi-Fi is taken down, and across app restarts, until the camera's network is checked again and passes (the repair's **Submit**) or Home Assistant joins it again.
 
 Another hotspot camera's network counts too: two cameras on overlapping networks would give Home Assistant the same routes on two adapters, so both are refused. A camera whose Wi-Fi is still joined holds the network its adapter is on even while it is paused, or after its address was changed here, until Home Assistant leaves that network. A hotspot camera's address must be an IP address, not a name: Home Assistant has no DNS on the camera's network.
 

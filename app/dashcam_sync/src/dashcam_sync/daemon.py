@@ -72,6 +72,7 @@ SHIP_INTERVAL = 60.0
 NETWORK_OFFLINE_REPAIR_AFTER = 3600.0
 OPTIONS_POLL = 2.0
 OPTIONS_SYNC = 15.0  # seconds between checks for options edited in the Configuration tab
+TAKEN_DOWN_KEY = "taken_down"  # catalog key: the clashes behind cameras taken down
 
 
 @dataclass(slots=True)
@@ -141,6 +142,7 @@ class Daemon:
         # Cameras taken down for the network they were on, with what it overlapped: the
         # repair says so until the camera's network is checked again and passes, or Home
         # Assistant is back on its Wi-Fi (taking the Wi-Fi down ends the overlap itself).
+        # Kept in the catalog: after a restart nothing live shows the clash any more.
         self.taken_down: dict[str, dict[str, Any]] = {}
         self.last_purge: dict[str, Any] | None = None
         self._tasks: list[asyncio.Task[None]] = []
@@ -195,6 +197,7 @@ class Daemon:
             assert cfg.options_path is not None
             self.store = FileOptionsStore(cfg.options_path)
         self.catalog = Catalog(cfg.data_dir / "catalog.db")
+        self.taken_down = _clashes(self.cat.kv_get(TAKEN_DOWN_KEY))
         self.flags = RestoreFlags(cfg.data_dir / "restore")
         await self._load_options(initial=True)
         self.post = PostProcessor(
@@ -632,7 +635,19 @@ class Daemon:
     def set_join_result(self, camera_id: str, state: str, reason: str | None) -> None:
         self.joins[camera_id] = {"state": state, "reason": reason, "ts": time.time()}
         if state == "joined":  # on its Wi-Fi again: the live check speaks for it now
-            self.taken_down.pop(camera_id, None)
+            self._set_taken_down(camera_id, None)
+
+    def _set_taken_down(self, camera_id: str, clash: dict[str, Any] | None) -> None:
+        """Record why a camera's Wi-Fi was taken down (``None`` clears it), and keep it."""
+        if clash is None:
+            if self.taken_down.pop(camera_id, None) is None:
+                return
+        elif self.taken_down.get(camera_id) == clash:
+            return
+        else:
+            self.taken_down[camera_id] = clash
+        if self.catalog is not None:
+            self.catalog.kv_set(TAKEN_DOWN_KEY, self.taken_down)
 
     def join_status(self, cam: CameraOptions) -> dict[str, Any]:
         join = dict(self.joins.get(cam.id) or {"state": "idle", "reason": None, "ts": None})
@@ -737,10 +752,13 @@ class Daemon:
                 unsafe[cam.id] = "default_route_moved"
             elif conflicts:
                 unsafe[cam.id] = "subnet_overlap"
-                self.taken_down[cam.id] = {
-                    "subnet": ", ".join(str(net) for net in self.live_networks(cam)),
-                    "conflicts": conflicts,
-                }
+                self._set_taken_down(
+                    cam.id,
+                    {
+                        "subnet": ", ".join(str(net) for net in self.live_networks(cam)),
+                        "conflicts": conflicts,
+                    },
+                )
         if unsafe != self.route_unsafe:
             self.route_unsafe.clear()
             self.route_unsafe.update(unsafe)
@@ -834,7 +852,13 @@ class Daemon:
         if not self.network.joined_to(cam.interface, cam.ssid):
             return []
         iface = self.network.interface(cam.interface)
-        return parse_networks(iface.addresses) if iface is not None and iface.ready else []
+        if iface is None or not iface.ready:
+            return []
+        nets = parse_networks(iface.addresses)
+        # A gateway outside those networks is reached through a host route of its own: an
+        # older point-to-point profile (192.168.0.254/32, the camera at 192.168.0.1).
+        gateway = parse_networks([iface.gateway] if iface.gateway else [])
+        return nets + [g for g in gateway if not any(g.subnet_of(net) for net in nets)]
 
     def live_conflicts(self, cam: CameraOptions) -> list[str]:
         """What the network Home Assistant is on with this camera overlaps, right now.
@@ -852,7 +876,8 @@ class Daemon:
             if other.id != cam.id and other.connection == "hotspot"
             for net in self.live_networks(other)
         ]
-        return [conflict for net in live for conflict in find_conflicts(net, homes, others)]
+        conflicts = [conflict for net in live for conflict in find_conflicts(net, homes, others)]
+        return list(dict.fromkeys(conflicts))  # an address and its gateway in one network
 
     def overlap_report(
         self,
@@ -894,7 +919,7 @@ class Daemon:
         self.overlap[camera_id] = report
         self.overlap_checked[camera_id] = time.time()
         if not report.blocked and self.route_unsafe.get(camera_id) != "subnet_overlap":
-            self.taken_down.pop(camera_id, None)  # checked again and clear: the repair goes
+            self._set_taken_down(camera_id, None)  # checked again and clear: the repair goes
         if previous is None or previous.result != report.result:
             if report.blocked:
                 _LOGGER.warning("%s: %s", cam.id, report.message())
@@ -1103,6 +1128,19 @@ class Daemon:
 
 def now_iso() -> str:
     return dt.datetime.now(dt.UTC).isoformat()
+
+
+def _clashes(stored: Any) -> dict[str, dict[str, Any]]:
+    """The stored clashes, keeping only entries the repair can show."""
+    if not isinstance(stored, dict):
+        return {}
+    return {
+        str(cam_id): {"subnet": clash["subnet"], "conflicts": list(clash["conflicts"])}
+        for cam_id, clash in stored.items()
+        if isinstance(clash, dict)
+        and isinstance(clash.get("subnet"), str)
+        and isinstance(clash.get("conflicts"), list)
+    }
 
 
 def main() -> None:  # pragma: no cover - process entry point
