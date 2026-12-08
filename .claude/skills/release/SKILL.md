@@ -18,6 +18,11 @@ The Supervisor offers an app update as soon as it sees a new `version` in `confi
 
 1. **Version-bump PR.** Bump the three release-version files together and add the root `CHANGELOG.md` section. Do **not** touch `version` in `config.yaml`. A stable version also needs `docs/hardware-gate/<version>.md` with a passing matrix. Merging releases nothing.
 2. **Release workflow.** It runs only by hand: Actions › **Release** › *Run workflow* on `main`. You may only start it when the user has asked for a release; it publishes signed images and a GitHub release that cannot be taken back. Through the API: `gh api -X POST repos/adamstoffel/ha-dashcam-sync/actions/workflows/release.yml/dispatches -f ref=main` (add `-f 'inputs[version]=X'` to name it). It gates the versions and the hardware gate, refuses an existing release, re-runs CI, pushes and signs both images, then creates the GitHub release and the tag.
+
+   If a job fails, read the run to see which one; the GitHub release is the dividing line.
+   - **Before *github-release*:** nothing is offered anywhere. Fix the cause and dispatch again.
+   - **From *github-release* on:** the release and its tag exist and HACS has the integration, so a fresh run stops at "is already released". Re-run only the failed jobs: `gh api -X POST repos/adamstoffel/ha-dashcam-sync/actions/runs/<run id>/rerun-failed-jobs`.
+   - **Only the last job failed:** it only writes the summary, so do step 3 by hand.
 3. **App store PR. Required: the release is not finished without it.** Do it once the run is green. The run's last job, *Next step: offer it in the app store*, writes the commands to the run summary:
    ```sh
    git fetch origin
