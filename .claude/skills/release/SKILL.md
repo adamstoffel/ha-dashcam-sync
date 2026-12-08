@@ -44,10 +44,12 @@ The Supervisor offers an app update as soon as it sees a new `version` in `confi
 
 ## HACS and betas
 
-Every release so far is a GitHub *prerelease* (a beta). HACS hides prereleases unless the repository's **Pre-release** switch is on. HACS calls this the `switch.<name>_pre_release` entity of the repository's device; it is disabled by default. With the switch off and no stable release, HACS offers the newest **commit on `main`** (a hash such as `8ee1e4a`) as an update. That is not a release; installing it can pair the integration with an app version the store does not offer. The fix is the user's Pre-release switch (`docs/troubleshooting.md`). No `hacs.json` key changes it, and only the first stable release ends it for everyone.
+HACS hides GitHub *prereleases* unless the repository's **Pre-release** switch is on. That is the `switch.<name>_pre_release` entity of the repository's device, disabled by default. With the switch off and no regular release, HACS falls back to the newest **commit on `main`** (a hash such as `8ee1e4a`): it offers it as an update, and a new download installs it. That is not a release, and it can pair the integration with an app version the store does not offer. No `hacs.json` key changes this.
+
+So the Release workflow's gate (`id: prerelease`) publishes a beta as a **regular** release until the first stable release exists. After that, betas are prereleases again, and stable users see only stable versions. Do not mark betas as prereleases by hand while there is no stable release. Releases up to 2026.11.0b2 are prereleases; that is harmless, because HACS takes the newest regular one.
 
 ## Before saying a release is done
 
 - The Release run is green, and `gh api repos/adamstoffel/ha-dashcam-sync/releases/tags/v<version>` exists.
 - The app store PR is merged, and `python3 scripts/check_versions.py` on `main` says the app store offers `<version>`.
-- Then ask the user to check their install: **Settings › Apps** offers the app update, and HACS offers the integration's (with Pre-release on for a beta).
+- Then ask the user to check their install: **Settings › Apps** offers the app update, and HACS offers the integration's (a beta after a stable release only with Pre-release on).

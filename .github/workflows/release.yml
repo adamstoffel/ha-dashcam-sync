@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      prerelease: ${{ steps.prerelease.outputs.prerelease }}
     steps:
       - name: Only from main
         if: github.ref != 'refs/heads/main'
@@ -80,6 +81,24 @@ jobs:
           tagged="${peeled:-$plain}"
           if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
             echo "::error::$TAG already points at another commit ($tagged)."; exit 1
+          fi
+      # HACS hides prereleases unless a user turns Pre-release on, and with no other
+      # release it offers and installs the newest commit on main instead. So until the
+      # first stable release, a beta is published as a regular release; after it, betas
+      # are prereleases again and stable users only see stable versions.
+      - id: prerelease
+        name: A beta is a prerelease only once a stable release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$TAG" != *b* ]]; then echo "prerelease=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # A failed lookup stops here (bash -e): never a beta as a regular release by mistake.
+          released="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')"
+          if grep -qE '^v[0-9]{4}\.[0-9]{1,2}\.[0-9]+$' <<<"$released"; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No stable release yet: $TAG is published as a regular release, so HACS offers it without Pre-release."
           fi
 
   ci:
@@ -159,7 +178,7 @@ jobs:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
-          prerelease: ${{ contains(env.TAG, 'b') }}
+          prerelease: ${{ needs.gates.outputs.prerelease == 'true' }}
           files: dashcam_sync.zip
 
   # The app store offers whatever version config.yaml names on main, and pulls that

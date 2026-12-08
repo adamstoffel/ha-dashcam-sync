@@ -270,6 +270,69 @@ def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str
     assert bad.returncode == 1 and "is not a version" in bad.stdout
 
 
+def _prerelease_step(tmp_path: Path, tag: str, released: list[str] | None) -> subprocess.CompletedProcess[str]:
+    """Run the gate that decides whether the GitHub release is a prerelease, as the
+    workflow runs it, with a fake ``gh`` that lists ``released`` (None: the lookup fails)."""
+    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
+    step = release[release.index("      - id: prerelease") :]
+    script = step[step.index("        run: |\n") + len("        run: |\n") :]
+    script = script[: script.index("\n      - ")] if "\n      - " in script else script
+    script = script[: script.index("\n\n")] if "\n\n" in script else script
+    script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "gh"
+    if released is None:
+        fake.write_text("#!/bin/sh\necho 'HTTP 502: Bad Gateway' >&2\nexit 1\n")
+    else:
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' " + " ".join(released) + "\n")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    run = subprocess.run(
+        ["bash", "-e", "-c", script],
+        env={"TAG": tag, "GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "o/r", "PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    run.stdout += out.read_text() if out.exists() else ""
+    return run
+
+
+@pytest.mark.parametrize(
+    ("tag", "released", "prerelease"),
+    [
+        # No stable release yet: a beta is a regular release, so HACS offers and installs
+        # it (HACS hides prereleases by default and then offers the newest commit on main).
+        ("v2026.12.0b2", ["v2026.12.0b1", "v2026.11.0b2"], "false"),
+        ("v2026.12.0b2", [], "false"),
+        # Once a stable release exists, betas are prereleases again, so HACS offers them
+        # only to those who turned Pre-release on.
+        ("v2027.1.0b1", ["v2026.12.0", "v2026.12.0b2"], "true"),
+        ("v2027.1.0b1", ["v2026.12.0b2", "v2026.12.0"], "true"),
+        # A stable release is never a prerelease.
+        ("v2026.12.0", ["v2026.12.0b1"], "false"),
+    ],
+)
+def test_a_beta_is_a_prerelease_only_once_a_stable_release_exists(
+    tmp_path: Path, tag: str, released: list[str], prerelease: str
+) -> None:
+    run = _prerelease_step(tmp_path, tag, released)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert f"prerelease={prerelease}" in run.stdout.splitlines()
+
+
+def test_the_prerelease_gate_stops_when_the_releases_cannot_be_listed(tmp_path: Path) -> None:
+    """A failed lookup must not publish a beta as a regular release to stable users."""
+    run = _prerelease_step(tmp_path, "v2027.1.0b1", None)
+    assert run.returncode != 0 and "prerelease=" not in run.stdout
+
+
+def test_the_github_release_takes_the_gates_answer() -> None:
+    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
+    assert "prerelease: ${{ steps.prerelease.outputs.prerelease }}" in release  # gates output
+    assert "prerelease: ${{ needs.gates.outputs.prerelease == 'true' }}" in release
+    assert "contains(env.TAG, 'b')" not in release
+
+
 def _store_step(tmp_path: Path, store: str, tag: str) -> tuple[subprocess.CompletedProcess[str], str]:
     """Run the release's last step as the workflow runs it, on a copy of main whose
     config.yaml offers ``store``. Returns the run and the step summary it wrote."""
