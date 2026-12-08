@@ -43,8 +43,8 @@ def test_security_rating_is_the_maximum() -> None:
 
 
 def test_manifest_basics() -> None:
-    # The app store version may lag the code's until the release publishes the images
-    # (scripts/check_versions.py), but never runs ahead of it.
+    # The app store version may lag the code's until the pull request after a release
+    # moves it (scripts/check_versions.py), but never runs ahead of it.
     def key(v: str) -> tuple[int, ...]:
         y, m, p, b = re.fullmatch(r"(\d{4})\.(\d+)\.(\d+)(?:b(\d+))?", v).groups()  # type: ignore[union-attr]
         return int(y), int(m), int(p), int(b) if b else 1_000_000

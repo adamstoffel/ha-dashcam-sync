@@ -12,3 +12,5 @@
 ## Release PRs only: hardware gate
 
 Paste the table from `docs/hardware-gate/<version>.md`. A failed row blocks the release.
+
+A release is two PRs (CONTRIBUTING, *Branches and releases*): this one bumps the release version and leaves `version` in `app/dashcam_sync/config.yaml` alone; after the Release workflow has run, a second PR sets that `version` so the app store offers the update.

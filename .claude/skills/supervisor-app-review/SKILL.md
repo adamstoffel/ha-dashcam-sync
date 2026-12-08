@@ -32,6 +32,7 @@ Every bug found by real-world testing so far came from a test fake that was kind
 
 - A local app (in `/local_apps` or `/addons`) is rebuilt from source; the Supervisor reloads its metadata (schema, translations) only when the **version** changes. A pre-release suffix (`-dev`) sorts *older* than the installed release and disables Update. `scripts/install-on-ha.sh` sets `YYYY.M.<timestamp>`.
 - `homeassistant:` in config.yaml and the root `hacs.json` is the minimum Home Assistant version; `scripts/check_ha_api.py` checks the integration's imports against it.
+- `version:` in config.yaml is what the app store offers: a real Supervisor offers that update and pulls its image the moment it sees the value on `main`. Change it only in the app store PR that follows a Release run, never in a feature or version-bump PR (CI refuses a version whose images are not published). See the `release` skill.
 
 ## Discovery and the token
 

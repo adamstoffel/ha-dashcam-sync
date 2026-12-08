@@ -16,6 +16,8 @@ Start with the diagnostics download (**Settings › Devices & services › Dashc
 | Repair: **unsupported camera** | No driver recognised it. [Capture a device profile](device-profile.md) and open an issue. |
 | The panel says the camera is "away" but it is parked next to the house | The app checks reachability on the camera's ports; confirm the Wi-Fi profile is connected and that nothing blocks the camera's address. |
 | Changing `log_level` restarts the app | Intended: it is the only option that does. Everything else is hot-reloaded. |
+| HACS offers a Dashcam Sync "update" named like a commit (`8ee1e4a`) | Every Dashcam Sync release so far is a beta, and HACS hides betas unless the repository's **Pre-release** switch is on, so it offers the newest commit on `main` instead. That commit is not a release; do not install it (the app store may not offer a matching app). Turn Pre-release on: **Settings › Devices & services › HACS** (**Marketplace** on some installs) › the **Dashcam Sync** device › **Pre-release**. The entity is disabled by default: enable it, then turn it on. HACS then offers the newest beta, and the commit goes away. |
+| Repair: **app and integration are different releases** right after a release | The integration reaches HACS a little before the app reaches the app store. Wait, then check for updates under **Settings › Apps** and update the app too; the repair clears when both are the same release. |
 
 ## Getting help
 

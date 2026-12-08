@@ -2,6 +2,12 @@
 
 All notable changes to the integration and the app. Both are released together with the same CalVer version (`YYYY.M.patch`).
 
+## Unreleased
+
+- The app store offers 2026.12.0b1. Its release published the images and the integration, but the step meant to set the app store's version could not write to the protected `main` without a deploy key, so Home Assistant kept offering 2026.11.0b2.
+- Releasing no longer needs a deploy key, a secret or a ruleset bypass: after the Release workflow, a pull request sets `version` in the app's `config.yaml`, and the workflow's last job says exactly what it changes. CI refuses a `config.yaml` version whose images are not published, so the app store still cannot offer a version it cannot pull, even if that pull request is opened too early. See CONTRIBUTING, *Branches and releases*.
+- While Dashcam Sync is in beta, turn on HACS's **Pre-release** switch for it. Without it HACS hides every release and offers the newest commit on `main` (a name like `8ee1e4a`) as an update. The install guide and troubleshooting page say how.
+
 ## 2026.12.0b1
 
 - **Changed: a hotspot camera's network must be its own.** If the camera's network overlaps a network Home Assistant is on (your home network, or Home Assistant's internal `172.30.32.0/23` and `172.30.232.0/23`), the camera is not supported: the wizard will not save it, a camera set up earlier is paused with a repair issue, and Home Assistant never joins its Wi-Fi. Every message names the networks that clash and says how to fix it: change the camera's network in its own app or settings, then its IP here. This replaces the four-address block and point-to-point addressing, which let a camera share the home network's range; the address probing they needed is gone too. If your camera uses the same range as your home (many use 192.168.0.x or 192.168.1.x), move it before updating, or expect it to pause.
