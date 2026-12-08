@@ -262,6 +262,7 @@ def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     assert f"tag={expected}" in out.splitlines()
+    assert f"version={expected.removeprefix('v')}" in out.splitlines()  # names the release
     bad = subprocess.run(
         ["bash", "-c", script],
         env={"WANTED": "2026.12.0b1\nOTHER=1", "GITHUB_OUTPUT": "/dev/null", "GITHUB_ENV": "/dev/null", "PATH": "/usr/bin:/bin"},
@@ -331,6 +332,15 @@ def test_the_github_release_takes_the_gates_answer() -> None:
     assert "prerelease: ${{ steps.prerelease.outputs.prerelease }}" in release  # gates output
     assert "prerelease: ${{ needs.gates.outputs.prerelease == 'true' }}" in release
     assert "contains(env.TAG, 'b')" not in release
+
+
+def test_every_release_is_named_the_same_way() -> None:
+    """"Dashcam Sync 2026.11.0b2", not the bare tag GitHub uses when no name is given."""
+    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
+    assert "version: ${{ steps.tag.outputs.version }}" in release  # gates output
+    action = release[release.index("softprops/action-gh-release") :]
+    action = action[: action.index("\n\n")]
+    assert "name: Dashcam Sync ${{ needs.gates.outputs.version }}" in action
 
 
 def _store_step(tmp_path: Path, store: str, tag: str) -> tuple[subprocess.CompletedProcess[str], str]:

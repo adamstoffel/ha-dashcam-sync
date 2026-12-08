@@ -4,6 +4,7 @@ All notable changes to the integration and the app. Both are released together w
 
 ## Unreleased
 
+- Every GitHub release is named `Dashcam Sync <version>`. 2026.12.0b1 was named by its bare tag (`v2026.12.0b1`), because the release workflow set no name.
 - The app store offers 2026.12.0b1. Its release published the images and the integration, but the step meant to set the app store's version could not write to the protected `main` without a deploy key, so Home Assistant kept offering 2026.11.0b2.
 - Releasing no longer needs a deploy key, a secret or a ruleset bypass: after the Release workflow, a pull request sets `version` in the app's `config.yaml`, and the workflow's last job says exactly what it changes. CI refuses a `config.yaml` version whose images are not published, so the app store still cannot offer a version it cannot pull, even if that pull request is opened too early. See CONTRIBUTING, *Branches and releases*.
 - HACS offered the newest commit on `main` (a name like `8ee1e4a`) as an update, and installed `main` on a new download. Every release was a GitHub prerelease, which HACS hides unless its **Pre-release** switch is on. Until the first stable release, betas are now published as regular releases (2026.12.0b1 too), so HACS offers and installs releases only. After a stable release, betas are prereleases again, for those who turn Pre-release on.

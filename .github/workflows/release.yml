@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.prerelease.outputs.prerelease }}
     steps:
       - name: Only from main
@@ -57,6 +58,7 @@ jobs:
             echo "::error::'${tag}' is not a version like v2026.12.0 or v2026.12.0b1."; exit 1
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           echo "TAG=${tag}" >> "$GITHUB_ENV"
           echo "::notice::Releasing ${tag}."
       - run: python scripts/check_versions.py "$TAG"
@@ -176,6 +178,7 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG }}
+          name: Dashcam Sync ${{ needs.gates.outputs.version }} # without it, GitHub shows the bare tag
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           prerelease: ${{ needs.gates.outputs.prerelease == 'true' }}
