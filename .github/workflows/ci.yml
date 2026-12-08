@@ -176,5 +176,19 @@ jobs:
           python-version: "3.13"
       - run: pip install pytest
       - run: python scripts/check_versions.py
+      # The Supervisor pulls the image of config.yaml's version as soon as main offers
+      # it, so main may only offer a version whose images are published: the pull
+      # request that moves it goes in after the Release workflow, never with the bump.
+      - uses: docker/setup-buildx-action@v4
+      - name: The app store offers only published images
+        run: |
+          images="$(python scripts/check_versions.py --store-images)"
+          for image in $images; do
+            if ! out="$(docker buildx imagetools inspect --raw "$image" 2>&1 >/dev/null)"; then
+              echo "::error::config.yaml makes the app store offer $image, which is not published (${out}). Run the Release workflow first, then set config.yaml's version in a pull request of its own (CONTRIBUTING, \"Branches and releases\")."
+              exit 1
+            fi
+            echo "published: $image"
+          done
       - name: Release scripts
         run: pytest scripts -q

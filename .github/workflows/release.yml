@@ -2,9 +2,11 @@ name: Release
 
 # Releases only run by hand: Actions › Release › Run workflow, on main. It publishes the
 # release version in the integration's manifest (check_versions makes the other copies
-# agree): CI again, signed images, the GitHub release (which creates the tag on this
-# commit), and last the app store's config.yaml version on main. Nothing releases on a
-# push or a merge. A stable version needs a passing hardware gate.
+# agree): CI again, signed images, and the GitHub release (which creates the tag on this
+# commit). Nothing releases on a push or a merge. A stable version needs a passing
+# hardware gate. The app store offers the release only after a second pull request
+# sets config.yaml's version; the last job says so, with the commands (CONTRIBUTING,
+# "Branches and releases").
 on:
   workflow_dispatch:
     inputs:
@@ -161,48 +163,52 @@ jobs:
           files: dashcam_sync.zip
 
   # The app store offers whatever version config.yaml names on main, and pulls that
-  # image right away. So the version in config.yaml moves only now, once the images
-  # and the release exist; a pull request leaves it at the last published version.
-  # main is protected, so this pushes with the RELEASE_DEPLOY_KEY deploy key, which
-  # the ruleset lets bypass (CONTRIBUTING, "Branches and releases").
+  # image right away, so config.yaml moves only once the images and the release exist:
+  # by a pull request opened after this run (CI refuses it while any of its images is
+  # not published). main is protected and this workflow never writes to it; this job
+  # only says what that pull request changes, or that main already offers the version.
   store:
-    name: Offer it in the app store
+    name: "Next step: offer it in the app store"
     needs: [gates, github-release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       TAG: ${{ needs.gates.outputs.tag }}
     steps:
-      - name: Needs the release deploy key
-        env:
-          KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
-        run: |
-          if [ -z "$KEY" ]; then
-            echo "::error::No RELEASE_DEPLOY_KEY secret: images and release are published, but the app store does not offer $TAG yet. Add the key (CONTRIBUTING), then re-run this job."
-            exit 1
-          fi
       - uses: actions/checkout@v7
         with:
-          ref: main
-          fetch-depth: 0
-          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          ref: main # the newest main: the pull request starts there
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Set the app store version on main
+      - name: What the app store pull request changes
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3 4; do
-            # Start from the newest main each time: another merge may have landed.
-            git fetch origin main && git reset --hard origin/main
-            python scripts/check_versions.py --set-store "$TAG"
-            if git diff --quiet; then
-              echo "::notice::main already offers ${TAG#v} or newer."
-              exit 0
-            fi
-            git commit -qam "Offer ${TAG#v} in the app store"
-            if git push origin HEAD:main; then exit 0; fi
-            sleep $((attempt * 5))
-          done
-          echo "::error::Could not update main after 4 attempts."
-          exit 1
+          v="${TAG#v}"
+          python scripts/check_versions.py --set-store "$TAG"
+          if git diff --quiet; then
+            echo "::notice::main already offers $v or newer in the app store."
+            echo "main already offers $v or newer in the app store: nothing more to do." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::warning title=Not in the app store yet::$v is released, but Home Assistant does not offer the app update until a pull request sets config.yaml to $v. See this run's summary."
+          {
+            sed "s/@V@/$v/g" <<'EOF'
+          ## Next step: offer @V@ in the app store
+
+          The images and the GitHub release are published, so HACS has the integration. Home Assistant offers the **app** update only once `version` in `app/dashcam_sync/config.yaml` on `main` says @V@. Until then, anyone who updates the integration gets a repair saying the app is a different release. From a clone of the repository:
+
+          ```sh
+          git fetch origin
+          git switch -c store-@V@ origin/main
+          python scripts/check_versions.py --set-store v@V@
+          git commit -am "Offer @V@ in the app store"
+          git push -u origin store-@V@
+          ```
+
+          Open a pull request from `store-@V@` and merge it once CI is green (CI checks that the images exist). The change:
+          EOF
+            printf '\n```diff\n'
+            git diff
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

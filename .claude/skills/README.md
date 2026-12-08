@@ -38,3 +38,4 @@ Only where the knowledge exists nowhere else:
 | `verify-change` | The exact commands for every check in this repo, and how to prove a fix |
 | `supervisor-app-review` | Behaviour of a real Home Assistant OS Supervisor and browser that the test fakes must match (every real-world bug so far came from here) |
 | `download-integrity-review` | The invariants that keep interrupted downloads, crashes and moves from losing or corrupting clips |
+| `release` | Releasing a version: the version-bump PR, the Release workflow, then the required app store PR that sets `config.yaml`'s version |

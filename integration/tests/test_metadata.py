@@ -40,8 +40,9 @@ def _order(version: str) -> tuple[int, ...]:
 def test_version_matches_the_app() -> None:
     """One release version for both; the app store's may lag behind it, never lead.
 
-    The release workflow moves ``config.yaml`` only once the images exist, so between
-    a version bump and its release the app store still offers the previous version.
+    ``config.yaml`` moves only in the pull request after a release, once the images
+    exist, so between a version bump and that pull request the app store still offers
+    the previous version.
     """
     init = (ROOT.parent / "app/dashcam_sync/src/dashcam_sync/__init__.py").read_text()
     app_release = re.search(r'__version__\s*=\s*"([^"]+)"', init)

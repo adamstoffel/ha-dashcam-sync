@@ -22,7 +22,7 @@ Two virtualenvs at the repo root (create with `scripts/dev.py` docs in CONTRIBUT
 | Integration | `cd integration && ../.venv-ha/bin/ruff check --config pyproject.toml . ../custom_components && ../.venv-ha/bin/ruff format --check --config pyproject.toml . ../custom_components && ../.venv-ha/bin/python -m mypy && ../.venv-ha/bin/python -m pytest -q --cov=custom_components.dashcam_sync --cov-fail-under=95` |
 | App ↔ integration behaviour | `cd e2e && ../.venv-ha/bin/python -m pytest -q --timeout=60` (run it 3 times: it catches races) |
 | Panel (`app/.../ui_static`) | `node --check app/dashcam_sync/src/dashcam_sync/ui_static/app.js && node e2e/ui/panel.cjs` (add `--screens <dir>` for screenshots) |
-| Scripts, docs, repo metadata | `.venv-ha/bin/python -m pytest -q scripts` and `python3 scripts/check_versions.py` |
+| Scripts, docs, repo metadata | `.venv-app/bin/python -m pytest -q scripts` (CI runs them on Python 3.13) and `python3 scripts/check_versions.py` |
 | Home Assistant imports | `python3 scripts/check_ha_api.py` (and `latest`) whenever the integration imports something new |
 | API routes | every route must be in `docs/api.md` (`app/tests/test_packaging.py` enforces it) |
 | Options or schema | `config.yaml` schema ⊇ every model field; translations name every option (packaging tests) |
@@ -41,6 +41,7 @@ When a test's fake differs from the real system (the fake Supervisor, the fake c
 ## Before pushing
 
 - `CHANGELOG.md` (root) has an *Unreleased* entry for user-visible changes.
+- Leave `version` in `app/dashcam_sync/config.yaml` alone: it moves only once a Release run has published that version's images, in the app store PR. Releasing is in the `release` skill.
 - Docs follow the code: `app/dashcam_sync/DOCS.md`, `docs/api.md`, `docs/troubleshooting.md`, `CONTRIBUTING.md`.
 - Commit messages say what was wrong and how it was proven fixed.
 - Push to the session's working branch only.

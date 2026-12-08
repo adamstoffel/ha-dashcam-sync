@@ -52,7 +52,7 @@ There are two pieces because Home Assistant distributes them differently: apps c
 [![Open the integration in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=adamstoffel&repository=ha-dashcam-sync&category=integration)
 
 1. **Add the app repository** with the first button (or add `https://github.com/adamstoffel/ha-dashcam-sync` under **Settings › Apps › App store › Repositories**), install **Dashcam Sync** and start it.
-2. **Install the integration** with the second button (or add the same URL in **HACS › ⋮ › Custom repositories**, type *Integration*), download **Dashcam Sync**, restart Home Assistant, then confirm the discovered **Dashcam Sync** device.
+2. **Install the integration** with the second button (or add the same URL in **HACS › ⋮ › Custom repositories**, type *Integration*), download **Dashcam Sync**, restart Home Assistant, then confirm the discovered **Dashcam Sync** device. While it is in beta, turn on the **Pre-release** switch of its device in HACS, or HACS offers the newest commit instead of the newest release ([troubleshooting](docs/troubleshooting.md)).
 3. Open **Dashcam Sync** in the sidebar › **Cameras › Add camera**.
 
 Honest expectations: hotspot transfers are slow (often under 1 MB/s) and most mirror-powered cameras turn off with the car, so **event clips are the realistic goal**. Recordings can show other people and plates; everything stays on your hardware. The full walkthrough is in [docs/](docs/index.md) and the app's `DOCS.md`.

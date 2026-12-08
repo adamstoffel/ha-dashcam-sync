@@ -8,12 +8,15 @@ Two kinds of version live in the repository:
   ``pyproject.toml``. A pull request bumps these together, and they must agree.
 * **The app store version**: ``version`` in the app's ``config.yaml``. The Supervisor
   offers an update as soon as it sees a new value there on ``main``, and pulls the image
-  of that version, so the release workflow sets it only once the images are published.
-  Until then it may lag behind the release version, but never run ahead of it.
+  of that version, so it moves only once the Release workflow has published the images:
+  by a pull request of its own, after the release (CONTRIBUTING, "Branches and
+  releases"). It may lag behind the release version, but never run ahead of it, and CI
+  refuses it while any of its images (``--store-images``) is not published.
 
 Usage:
   ``check_versions.py [tag]``   check; with a tag, the release version must equal it
-  ``check_versions.py --set-store VERSION``   write the app store version (release only)
+  ``check_versions.py --set-store VERSION``   write the app store version (the store PR)
+  ``check_versions.py --store-images``   the images the app store pulls, one per line
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "app/dashcam_sync/config.yaml"
 CALVER = re.compile(r"(\d{4})\.(\d{1,2})\.(\d+)(?:b(\d+))?")
 STORE_LINE = re.compile(r'^version:\s*"?([^"\s]+)"?\s*$', re.MULTILINE)
+IMAGE_LINE = re.compile(r'^image:\s*"?([^"\s]+)"?\s*$', re.MULTILINE)
+ARCH_BLOCK = re.compile(r"^arch:\s*\n((?:[ \t]+-[^\n]*\n?)+)", re.MULTILINE)
 
 
 def collect() -> dict[str, str]:
@@ -48,6 +53,24 @@ def collect() -> dict[str, str]:
 def store_version() -> str:
     """The version the app store offers (config.yaml)."""
     return STORE_LINE.search(CONFIG.read_text()).group(1)  # type: ignore[union-attr]
+
+
+def store_images() -> list[str]:
+    """Every image the Supervisor pulls for the store version: one per architecture.
+
+    Raises ``ValueError`` when config.yaml names no image template or no architecture,
+    so that CI never passes having checked nothing.
+    """
+    text = CONFIG.read_text()
+    image = IMAGE_LINE.search(text)
+    if image is None or "{arch}" not in image.group(1):
+        raise ValueError("app config.yaml has no `image:` line with an {arch} placeholder")
+    block = ARCH_BLOCK.search(text)
+    arches = re.findall(r"^\s+-\s*(\S+)\s*$", block.group(1), re.MULTILINE) if block else []
+    if not arches:
+        raise ValueError("app config.yaml lists no `arch:`")
+    version = store_version()
+    return [f"{image.group(1).replace('{arch}', arch)}:{version}" for arch in arches]
 
 
 def order(version: str) -> tuple[int, int, int, int]:
@@ -88,8 +111,9 @@ def set_store(version: str) -> bool:
     """Make config.yaml offer ``version``. False when it already offers it or a newer one.
 
     Raises ``ValueError`` when ``version`` is ahead of the release version in this
-    checkout: the release job starts from the newest ``main``, which may have moved back
-    (a reverted version bump) since its gates ran, and the store must never lead it.
+    checkout: the store pull request starts from the newest ``main``, which may have
+    moved back (a reverted version bump) since the release ran, and the store must never
+    lead it.
     """
     order(version)  # validates
     found = collect()
@@ -116,6 +140,13 @@ def main(argv: list[str]) -> int:
             print(f"ERROR: {err}")
             return 1
         print(f"app store version: {store_version()}" + ("" if changed else " (unchanged)"))
+        return 0
+    if argv == ["--store-images"]:
+        try:
+            print("\n".join(store_images()))
+        except ValueError as err:
+            print(f"ERROR: {err}")
+            return 1
         return 0
     problems = check(argv[0] if argv else None)
     for problem in problems:

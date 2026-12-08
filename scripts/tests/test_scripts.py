@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -45,11 +46,11 @@ def test_the_app_store_version_lags_but_never_leads(tmp_path: Path, monkeypatch:
     assert any("ahead of the release version" in p for p in versions.check(None))
 
 
-def test_the_store_job_never_offers_a_version_the_checkout_does_not_carry(
+def test_the_store_version_never_runs_ahead_of_the_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The store job starts from the newest main, which may have moved back (the version
-    bump reverted) since the release's gates ran: it stops instead of pushing a
+    """The store pull request starts from the newest main, which may have moved back (the
+    version bump reverted) since the release ran: --set-store stops instead of writing a
     config.yaml ahead of main's release version."""
     release = next(iter(set(versions.collect().values())))
     config = tmp_path / "config.yaml"
@@ -63,6 +64,39 @@ def test_the_store_job_never_offers_a_version_the_checkout_does_not_carry(
     assert config.read_text() == 'version: "2026.1.0"\n'
     assert versions.main(["--set-store", f"v{release}"]) == 0  # lagging is fine
     assert f'version: "{release}"' in config.read_text()
+
+
+def test_the_store_images_are_the_ones_the_supervisor_pulls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CI checks that every image the app store would pull for config.yaml's version is
+    published: one per architecture, named by config.yaml's image template."""
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        'name: x\nversion: "2026.1.0b3"\nslug: y\nimage: ghcr.io/o/app-{arch}\narch:\n  - amd64\n  - aarch64\ninit: false\n'
+    )
+    monkeypatch.setattr(versions, "CONFIG", config)
+    assert versions.store_images() == ["ghcr.io/o/app-amd64:2026.1.0b3", "ghcr.io/o/app-aarch64:2026.1.0b3"]
+    assert versions.main(["--store-images"]) == 0
+    assert capsys.readouterr().out.split() == ["ghcr.io/o/app-amd64:2026.1.0b3", "ghcr.io/o/app-aarch64:2026.1.0b3"]
+    # A config.yaml the template cannot be read from is an error, not an empty list
+    # (an empty list would let CI pass without checking anything).
+    config.write_text('version: "2026.1.0b3"\narch:\n  - amd64\n')
+    with pytest.raises(ValueError, match="image"):
+        versions.store_images()
+    assert versions.main(["--store-images"]) == 1
+    config.write_text('version: "2026.1.0b3"\nimage: ghcr.io/o/app-{arch}\n')
+    with pytest.raises(ValueError, match="arch"):
+        versions.store_images()
+
+
+def test_the_real_store_images() -> None:
+    images = versions.store_images()
+    store = versions.store_version()
+    assert images == [
+        f"ghcr.io/adamstoffel/dashcam-sync-app-amd64:{store}",
+        f"ghcr.io/adamstoffel/dashcam-sync-app-aarch64:{store}",
+    ]
 
 
 def test_a_beta_sorts_before_its_release() -> None:
@@ -192,9 +226,18 @@ def test_releases_only_run_by_hand() -> None:
     ci = (wf / "ci.yml").read_text()
     assert "with:\n      release: true" in release
     assert "cancel-in-progress: ${{ !inputs.release }}" in ci
-    # The app store sees the new version only after the images and the release exist.
-    assert "needs: [gates, github-release]" in release and "--set-store" in release
-    assert "secrets.RELEASE_DEPLOY_KEY" in release and "git push origin HEAD:main" in release
+    # The app store sees the new version only once its images exist: by a pull request
+    # opened after the release, which CI refuses while config.yaml names an image that
+    # is not published. The release itself never writes to main and needs no key.
+    store = release[release.index("\n  store:\n") :]
+    assert "needs: [gates, github-release]" in store and "--set-store" in store
+    assert "GITHUB_STEP_SUMMARY" in store and "::warning" in store
+    assert "permissions:\n      contents: read" in store
+    for gone in ("RELEASE_DEPLOY_KEY", "ssh-key", "HEAD:main"):
+        assert gone not in release, gone
+    metadata = ci[ci.index("\n  release-metadata:\n") :]
+    assert "check_versions.py --store-images" in metadata
+    assert "imagetools inspect" in metadata
 
 
 @pytest.mark.parametrize(
@@ -225,6 +268,67 @@ def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str
         capture_output=True, text=True, check=False,
     )  # fmt: skip
     assert bad.returncode == 1 and "is not a version" in bad.stdout
+
+
+def _store_step(tmp_path: Path, store: str, tag: str) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run the release's last step as the workflow runs it, on a copy of main whose
+    config.yaml offers ``store``. Returns the run and the step summary it wrote."""
+    root = tmp_path / "main"
+    for rel in (
+        "scripts/check_versions.py",
+        "app/dashcam_sync/config.yaml",
+        "app/dashcam_sync/src/dashcam_sync/__init__.py",
+        "app/pyproject.toml",
+        "custom_components/dashcam_sync/manifest.json",
+    ):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text((SCRIPTS.parent / rel).read_text())
+    config = root / "app/dashcam_sync/config.yaml"
+    config.write_text(versions.STORE_LINE.sub(f'version: "{store}"', config.read_text(), count=1))
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+    subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "add", "."], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "main"], cwd=root, check=True)
+
+    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
+    step = release[release.index("      - name: What the app store pull request changes") :]
+    script = step[step.index("        run: |\n") + len("        run: |\n") :]
+    script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+    summary = tmp_path / "summary.md"
+    run = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=root,
+        env={"TAG": tag, "GITHUB_STEP_SUMMARY": str(summary), "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin"},
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    return run, summary.read_text() if summary.exists() else ""
+
+
+def test_the_last_release_step_says_what_the_store_pull_request_changes(tmp_path: Path) -> None:
+    release = next(iter(set(versions.collect().values())))
+    run, summary = _store_step(tmp_path, "2026.1.0", f"v{release}")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "::warning title=Not in the app store yet::" in run.stdout
+    assert f"## Next step: offer {release} in the app store" in summary
+    assert f"python scripts/check_versions.py --set-store v{release}" in summary
+    assert f"git switch -c store-{release} origin/main" in summary
+    assert '-version: "2026.1.0"' in summary and f'+version: "{release}"' in summary
+    assert "@V@" not in summary
+
+
+def test_the_last_release_step_is_quiet_when_main_already_offers_it(tmp_path: Path) -> None:
+    release = next(iter(set(versions.collect().values())))
+    run, summary = _store_step(tmp_path, release, f"v{release}")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "::notice::main already offers" in run.stdout and "::warning" not in run.stdout
+    assert "nothing more to do" in summary and "Next step" not in summary
+
+
+def test_the_last_release_step_stops_when_main_no_longer_carries_the_release(tmp_path: Path) -> None:
+    """main moved back (the bump was reverted) since the release ran."""
+    run, summary = _store_step(tmp_path, "2026.1.0", "v2099.1.0")
+    assert run.returncode == 1 and "ahead of the release version" in run.stdout
+    assert summary == ""
 
 
 def _fake_ha(tmp_path: Path) -> Path:
