@@ -14,7 +14,7 @@ import hashlib
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -79,6 +79,7 @@ def build_queue(
     recs: list[Recording],
     mode: SyncMode,
     recent_minutes: int,
+    started: Collection[Recording] = (),
 ) -> list[Recording]:
     """Order the clips to fetch.
 
@@ -90,10 +91,22 @@ def build_queue(
 
     ``events_only`` stops after events and parking; ``events_first`` also
     takes the recent window; ``everything`` drains the whole queue.
+
+    ``started`` are clips an earlier visit left partly downloaded. A normal one
+    ranks with the recent window, ahead of it: the camera records on between
+    visits, so it has usually slid out of the window and would never be finished.
+    The clips with its start time (the other channel) move with it, so a pair is
+    never split; events and parking stay newest first.
     """
     normal = [r for r in recs if r.kind is Kind.NORMAL]
     newest = max((r.start for r in normal), default=None)
     window_start = newest - dt.timedelta(minutes=recent_minutes) if newest is not None else None
+
+    # Start times, not paths: the other channel of a started clip moves with it.
+    partial = {r.start for r in started if r.kind is Kind.NORMAL}
+
+    def resumed(rec: Recording) -> bool:
+        return rec.kind is Kind.NORMAL and rec.start in partial
 
     def bucket(rec: Recording) -> int:
         if rec.kind is Kind.EVENT:
@@ -101,12 +114,21 @@ def build_queue(
         if rec.kind is Kind.PARKING:
             return 1
         if rec.kind is Kind.NORMAL:
-            return 2 if window_start is not None and rec.start >= window_start else 3
+            recent = window_start is not None and rec.start >= window_start
+            return 2 if recent or resumed(rec) else 3
         return 4
 
     limit = {"events_only": 1, "events_first": 2, "everything": 4}[mode]
     chosen = [r for r in recs if bucket(r) <= limit]
-    chosen.sort(key=lambda r: (bucket(r), -r.start.timestamp(), CHANNEL_ORDER[r.channel], r.path))
+    chosen.sort(
+        key=lambda r: (
+            bucket(r),
+            not resumed(r),
+            -r.start.timestamp(),
+            CHANNEL_ORDER[r.channel],
+            r.path,
+        )
+    )
     return chosen
 
 
@@ -570,7 +592,8 @@ class CameraWorker:
         mode: SyncMode = self.camera.sync_mode or sync.mode
         catalog = self.ctx.catalog
         pending: list[tuple[Recording, ClipRow]] = []
-        for rec in build_queue(recs, mode, sync.recent_minutes):
+        started = [r for r in recs if catalog.has_partial(self.camera.id, r)]
+        for rec in build_queue(recs, mode, sync.recent_minutes, started):
             if catalog.is_known_done(self.camera.id, rec):
                 catalog.refresh_listing(self.camera.id, rec)
                 continue

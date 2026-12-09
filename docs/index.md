@@ -31,7 +31,7 @@ A hotspot camera needs a Wi-Fi adapter that Home Assistant OS has a driver for. 
 | Sync mode | Fetches |
 | --- | --- |
 | `events_only` | event and parking clips |
-| `events_first` (default) | those, plus normal clips from the last `recent_minutes` (10) |
+| `events_first` (default) | those, plus normal clips from the last `recent_minutes` (10) and any left partly downloaded |
 | `everything` | the whole card, in priority order |
 
 ### Storage

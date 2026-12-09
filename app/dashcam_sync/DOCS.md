@@ -145,7 +145,7 @@ The network rules are the same option names prefixed with `network_`. Size-based
 
 | Option | Meaning |
 | --- | --- |
-| `mode` | `events_only` fetches event and parking clips; `events_first` adds normal clips from the last `recent_minutes`; `everything` drains the whole queue. |
+| `mode` | `events_only` fetches event and parking clips; `events_first` adds normal clips from the last `recent_minutes`, after finishing any normal clip an earlier visit left partly downloaded; `everything` drains the whole queue. |
 | `recent_minutes` | The window of normal clips always fetched (measured against the camera's newest clip, so a wrong camera clock does not matter). |
 | `delete_from_camera` | Off by default. When on, only verified, unlocked files are deleted. |
 | `delete_events_from_camera` | Event clips are only deleted from the camera when this is also on. |

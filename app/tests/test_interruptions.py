@@ -7,6 +7,7 @@ and the next visit finishes the download without fetching bytes twice.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import os
 import time
@@ -20,7 +21,9 @@ import pytest_asyncio
 import dashcam_sync.drivers.http as http_mod
 from dashcam_sync.catalog import TARGET_LOCAL, TARGET_NETWORK, Catalog
 from dashcam_sync.drivers.http import parse_content_range
-from dashcam_sync.options import StorageOptions
+from dashcam_sync.engine import build_queue
+from dashcam_sync.models import Channel, Kind, Recording
+from dashcam_sync.options import StorageOptions, SyncMode, SyncOptions
 from dashcam_sync.storage import StorageManager
 from fakecam import FakeCamera, make_bytes
 from test_engine import Env, make_env
@@ -646,3 +649,69 @@ def test_drivers_report_whether_their_listing_is_complete() -> None:
 
     for cls in DRIVERS:
         assert cls(CameraHttp(None)).listing_complete is True  # type: ignore[arg-type]
+
+
+async def test_a_partial_clip_older_than_the_recent_window_is_still_resumed(
+    tmp_path: Path, session: aiohttp.ClientSession, novatek_cam: FakeCamera
+) -> None:
+    """Events first: by the next visit the camera has recorded on, so the interrupted
+    clip is outside the recent window. It must be finished, not left on disk forever."""
+    novatek_cam.add_novatek(BIG_NAME, BIG, time="2026/11/22 10:15:00")
+    sync = SyncOptions(mode="events_first", recent_minutes=10, remux_to_mp4=False, thumbnails=False)
+    env = make_env(tmp_path, session, novatek_cam, sync=sync)
+    try:
+        novatek_cam.faults.drop_after = 30_000
+        first = await env.session()
+        assert first.result == "link_lost"
+
+        novatek_cam.faults.drop_after = None
+        novatek_cam.add_novatek("20261122_141500_F.MP4", SMALL, time="2026/11/22 14:15:00")
+        novatek_cam.range_requests.clear()
+        second = await env.session()
+
+        assert second.result == "ok" and second.clips == 2 and second.resumed == 1
+        assert [r for p, r in novatek_cam.range_requests if BIG_NAME in p] == ["bytes=30000-"]
+        assert env.catalog.unfinished("car") == []
+    finally:
+        await env.post.stop()
+        env.catalog.close()
+
+
+def test_a_started_clip_is_fetched_after_events_and_ahead_of_recent_ones() -> None:
+    def rec(name: str, hour: int, kind: Kind = Kind.NORMAL) -> Recording:
+        start = dt.datetime(2026, 11, 22, hour, tzinfo=dt.UTC)
+        return Recording(path=name, size=1, start=start, kind=kind, channel=Channel.FRONT)
+
+    old, new, event = rec("old", 10), rec("new", 14), rec("event", 9, Kind.EVENT)
+    queue = build_queue([old, new, event], "events_first", 10, started=[old])
+    assert [r.path for r in queue] == ["event", "old", "new"]
+    # Events only still means events only.
+    assert [r.path for r in build_queue([old, event], "events_only", 10, [old])] == ["event"]
+
+
+def test_a_started_event_or_parking_clip_keeps_newest_first() -> None:
+    """Only normal clips move ahead: the newest incident is still fetched first."""
+
+    def rec(name: str, hour: int, kind: Kind) -> Recording:
+        start = dt.datetime(2026, 11, 22, hour, tzinfo=dt.UTC)
+        return Recording(path=name, size=1, start=start, kind=kind, channel=Channel.FRONT)
+
+    old_event, new_event = rec("old_event", 10, Kind.EVENT), rec("new_event", 14, Kind.EVENT)
+    old_park, new_park = rec("old_park", 9, Kind.PARKING), rec("new_park", 13, Kind.PARKING)
+    recs = [old_event, new_event, old_park, new_park]
+    queue = build_queue(recs, "events_only", 10, started=[old_event, old_park])
+    assert [r.path for r in queue] == ["new_event", "old_event", "new_park", "old_park"]
+
+
+@pytest.mark.parametrize("mode", ["events_first", "everything"])
+def test_a_started_clip_keeps_its_front_and_rear_together(mode: SyncMode) -> None:
+    """A partly downloaded front clip moves ahead with its rear clip, never without it."""
+
+    def rec(name: str, minute: int, channel: Channel) -> Recording:
+        start = dt.datetime(2026, 11, 22, 13, 0, tzinfo=dt.UTC) + dt.timedelta(minutes=minute)
+        return Recording(path=name, size=1, start=start, kind=Kind.NORMAL, channel=channel)
+
+    front, rear = rec("1355_F", 55, Channel.FRONT), rec("1355_R", 55, Channel.REAR)
+    new = rec("1500_F", 120, Channel.FRONT)
+    queue = build_queue([new, rear, front], mode, 10, started=[front])
+    assert [r.path for r in queue] == ["1355_F", "1355_R", "1500_F"]
