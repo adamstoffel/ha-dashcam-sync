@@ -2,7 +2,7 @@
 
 All notable changes to the integration and the app. Both are released together with the same CalVer version (`YYYY.M.patch`).
 
-## Unreleased
+## 2026.12.0b2
 
 - Fixed: with **Events first**, an interrupted normal clip was usually never finished: by the next visit the camera had recorded on and the clip was outside the recent window, so its partial file stayed on disk. A partly downloaded clip is now fetched ahead of the recent window.
 - The camera wizard's last step no longer looks stuck once the Wi-Fi is joined. It said "Waiting for the camera to answer…" with a raw "wlp4s0: not configured" for up to a minute, although the connection was working. That interface line was the app's cached view of the Supervisor, up to 15 s old, and the first camera probe came up to 15 s after the join. The app now re-reads the interface and probes every 3 s as soon as Home Assistant reports the join; the step says that setting up the link can take up to a minute, shows the seconds so far, and describes the interface in plain words ("Wi-Fi link on wlp4s0 is still being set up"). When the Wi-Fi is joined by hand, the wait asks for those steps instead of saying it carries on by itself.
