@@ -50,6 +50,6 @@ So the Release workflow's gate (`id: prerelease`) publishes a beta as a **regula
 
 ## Before saying a release is done
 
-- The Release run is green, and `gh api repos/adamstoffel/ha-dashcam-sync/releases/tags/v<version>` exists.
+- The Release run is green, and `gh api repos/adamstoffel/ha-dashcam-sync/releases/tags/v<version>` exists, named `Dashcam Sync <version>` (the workflow sets it; every release is named this way).
 - The app store PR is merged, and `python3 scripts/check_versions.py` on `main` says the app store offers `<version>`.
 - Then ask the user to check their install: **Settings › Apps** offers the app update, and HACS offers the integration's (a beta after a stable release only with Pre-release on).
