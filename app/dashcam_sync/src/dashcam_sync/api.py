@@ -818,6 +818,13 @@ async def camera_join_result(request: web.Request) -> web.Response:
     reason = body.get("reason")
     # Long enough for an overlap explanation, which names every clashing network.
     d.set_join_result(cam.id, str(state), str(reason)[:2000] if reason else None)
+    if state == "joined":
+        # The link is up now: show it (the cached view is up to 15 s old) and probe the
+        # camera every few seconds instead of at the idle pace.
+        await d.network.refresh()
+        worker = d.workers.get(cam.id)
+        if worker is not None:
+            worker.arrival_hint()
     return web.json_response({"ok": True})
 
 
