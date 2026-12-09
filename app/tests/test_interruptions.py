@@ -23,7 +23,7 @@ from dashcam_sync.catalog import TARGET_LOCAL, TARGET_NETWORK, Catalog
 from dashcam_sync.drivers.http import parse_content_range
 from dashcam_sync.engine import build_queue
 from dashcam_sync.models import Channel, Kind, Recording
-from dashcam_sync.options import StorageOptions, SyncOptions
+from dashcam_sync.options import StorageOptions, SyncMode, SyncOptions
 from dashcam_sync.storage import StorageManager
 from fakecam import FakeCamera, make_bytes
 from test_engine import Env, make_env
@@ -701,3 +701,17 @@ def test_a_started_event_or_parking_clip_keeps_newest_first() -> None:
     recs = [old_event, new_event, old_park, new_park]
     queue = build_queue(recs, "events_only", 10, started=[old_event, old_park])
     assert [r.path for r in queue] == ["new_event", "old_event", "new_park", "old_park"]
+
+
+@pytest.mark.parametrize("mode", ["events_first", "everything"])
+def test_a_started_clip_keeps_its_front_and_rear_together(mode: SyncMode) -> None:
+    """A partly downloaded front clip moves ahead with its rear clip, never without it."""
+
+    def rec(name: str, minute: int, channel: Channel) -> Recording:
+        start = dt.datetime(2026, 11, 22, 13, 0, tzinfo=dt.UTC) + dt.timedelta(minutes=minute)
+        return Recording(path=name, size=1, start=start, kind=Kind.NORMAL, channel=channel)
+
+    front, rear = rec("1355_F", 55, Channel.FRONT), rec("1355_R", 55, Channel.REAR)
+    new = rec("1500_F", 120, Channel.FRONT)
+    queue = build_queue([new, rear, front], mode, 10, started=[front])
+    assert [r.path for r in queue] == ["1355_F", "1355_R", "1500_F"]

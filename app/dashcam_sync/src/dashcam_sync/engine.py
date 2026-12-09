@@ -95,13 +95,18 @@ def build_queue(
     ``started`` are clips an earlier visit left partly downloaded. A normal one
     ranks with the recent window, ahead of it: the camera records on between
     visits, so it has usually slid out of the window and would never be finished.
+    The clips with its start time (the other channel) move with it, so a pair is
+    never split; events and parking stay newest first.
     """
     normal = [r for r in recs if r.kind is Kind.NORMAL]
     newest = max((r.start for r in normal), default=None)
     window_start = newest - dt.timedelta(minutes=recent_minutes) if newest is not None else None
 
-    # Only normal clips move ahead: events and parking stay newest first.
-    partial = {r.path for r in started if r.kind is Kind.NORMAL}
+    # Start times, not paths: the other channel of a started clip moves with it.
+    partial = {r.start for r in started if r.kind is Kind.NORMAL}
+
+    def resumed(rec: Recording) -> bool:
+        return rec.kind is Kind.NORMAL and rec.start in partial
 
     def bucket(rec: Recording) -> int:
         if rec.kind is Kind.EVENT:
@@ -110,7 +115,7 @@ def build_queue(
             return 1
         if rec.kind is Kind.NORMAL:
             recent = window_start is not None and rec.start >= window_start
-            return 2 if recent or rec.path in partial else 3
+            return 2 if recent or resumed(rec) else 3
         return 4
 
     limit = {"events_only": 1, "events_first": 2, "everything": 4}[mode]
@@ -118,7 +123,7 @@ def build_queue(
     chosen.sort(
         key=lambda r: (
             bucket(r),
-            r.path not in partial,
+            not resumed(r),
             -r.start.timestamp(),
             CHANNEL_ORDER[r.channel],
             r.path,
