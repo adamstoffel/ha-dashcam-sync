@@ -1561,6 +1561,29 @@ async def test_a_join_request_reaches_the_integration_and_its_answer_is_shown(
     assert (await stack.get("/api/v1/cameras/hot/join"))[1]["reason"] == why
 
 
+async def test_a_joined_report_refreshes_the_interface_and_hurries_the_camera_probe(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The panel showed a stale "not configured" interface and waited up to 15 s for the
+    first probe after the integration said the Wi-Fi was joined."""
+    await _hotspot(stack)
+    refreshed: list[bool] = []
+
+    async def refresh() -> list[Any]:
+        refreshed.append(True)
+        return []
+
+    monkeypatch.setattr(stack.daemon.network, "refresh", refresh)
+    worker = stack.daemon.workers["hot"]
+    assert worker._hint_until == 0.0
+    await stack.post("/api/v1/cameras/hot/join-result", {"state": "joined"})
+    assert refreshed, "the Supervisor's view of the interface is read again"
+    assert worker._hint_until > 0.0, "the camera is probed every few seconds, not every 15"
+    refreshed.clear()
+    await stack.post("/api/v1/cameras/hot/join-result", {"state": "failed", "reason": "x"})
+    assert not refreshed
+
+
 async def test_an_unanswered_join_request_turns_manual(
     stack: Stack, monkeypatch: pytest.MonkeyPatch
 ) -> None:

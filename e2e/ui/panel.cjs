@@ -284,6 +284,24 @@ async function waitFor(fn, what, timeout = 30000) {
     assert.equal(await page.locator("#w-connect table.kv").count(), 0, "no by-hand profile for a refused network");
     assert.equal(await page.locator("#w-back").innerText(), "Change the camera's network");
     await page.unroute("**/api/v1/cameras/hotspot_cam/join", refusedJoin);
+    await page.click("dialog#wizard .dlg-close");
+
+    // Joined, but the camera has not answered yet: the wait is explained, in plain words
+    // (never the raw "wlp4s0: not configured"), and says how long it can take.
+    const joinedJoin = (route) => route.fulfill({ json: route.request().method() === "POST" ? { state: "requested", reason: null }
+      : { state: "joined", reason: null, camera_connected: false, interface: { enabled: false, connected: false, ssid: null }, profile: { interface: "wlp4s0", ssid: "P2DC", address: "127.0.0.254" } } });
+    await page.route("**/api/v1/cameras/hotspot_cam/join", joinedJoin);
+    await hot.locator(".menu-btn").click();
+    await hot.locator(".menu button[data-act=edit]").click();
+    await page.click("#w-next");
+    await page.click("#w-next");
+    await waitFor(async () => /Waiting for the camera/.test(await page.locator("#w-connect").innerText()), "the joined wait");
+    const waitText = await page.locator("#w-connect").innerText();
+    assert.doesNotMatch(waitText, /not configured/, "no raw interface state");
+    assert.match(waitText, /up to a minute/, "the wait says how long it can take");
+    assert.match(waitText, /Wi-Fi link on wlp4s0 is still being set up/, "the interface state in plain words");
+    assert.match(waitText, /\d+ s/, "the elapsed time is shown");
+    await page.unroute("**/api/v1/cameras/hotspot_cam/join", joinedJoin);
     await page.unroute("**/api/v1/info", paired);
     await page.click("dialog#wizard .dlg-close");
     await shot("cameras");
