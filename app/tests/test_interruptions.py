@@ -687,3 +687,17 @@ def test_a_started_clip_is_fetched_after_events_and_ahead_of_recent_ones() -> No
     assert [r.path for r in queue] == ["event", "old", "new"]
     # Events only still means events only.
     assert [r.path for r in build_queue([old, event], "events_only", 10, [old])] == ["event"]
+
+
+def test_a_started_event_or_parking_clip_keeps_newest_first() -> None:
+    """Only normal clips move ahead: the newest incident is still fetched first."""
+
+    def rec(name: str, hour: int, kind: Kind) -> Recording:
+        start = dt.datetime(2026, 11, 22, hour, tzinfo=dt.UTC)
+        return Recording(path=name, size=1, start=start, kind=kind, channel=Channel.FRONT)
+
+    old_event, new_event = rec("old_event", 10, Kind.EVENT), rec("new_event", 14, Kind.EVENT)
+    old_park, new_park = rec("old_park", 9, Kind.PARKING), rec("new_park", 13, Kind.PARKING)
+    recs = [old_event, new_event, old_park, new_park]
+    queue = build_queue(recs, "events_only", 10, started=[old_event, old_park])
+    assert [r.path for r in queue] == ["new_event", "old_event", "new_park", "old_park"]

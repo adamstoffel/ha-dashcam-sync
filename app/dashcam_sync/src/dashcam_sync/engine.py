@@ -100,7 +100,8 @@ def build_queue(
     newest = max((r.start for r in normal), default=None)
     window_start = newest - dt.timedelta(minutes=recent_minutes) if newest is not None else None
 
-    partial = {r.path for r in started}
+    # Only normal clips move ahead: events and parking stay newest first.
+    partial = {r.path for r in started if r.kind is Kind.NORMAL}
 
     def bucket(rec: Recording) -> int:
         if rec.kind is Kind.EVENT:
