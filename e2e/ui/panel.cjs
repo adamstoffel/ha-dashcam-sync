@@ -302,6 +302,22 @@ async function waitFor(fn, what, timeout = 30000) {
     assert.match(waitText, /Wi-Fi link on wlp4s0 is still being set up/, "the interface state in plain words");
     assert.match(waitText, /\d+ s/, "the elapsed time is shown");
     await page.unroute("**/api/v1/cameras/hotspot_cam/join", joinedJoin);
+    await page.click("dialog#wizard .dlg-close");
+
+    // Joining by hand: nothing carries on by itself, so the wait asks for the steps instead.
+    const manualJoin = (route) => route.fulfill({ json: route.request().method() === "POST" ? { state: "manual", reason: null }
+      : { state: "manual", reason: null, camera_connected: false, interface: { enabled: false, connected: false, ssid: null }, profile: { interface: "wlp4s0", ssid: "P2DC", address: "127.0.0.254/24" } } });
+    await page.route("**/api/v1/cameras/hotspot_cam/join", manualJoin);
+    await hot.locator(".menu-btn").click();
+    await hot.locator(".menu button[data-act=edit]").click();
+    await page.click("#w-next");
+    await page.click("#w-next");
+    await waitFor(async () => /Waiting for the camera/.test(await page.locator("#w-connect").innerText()), "the by-hand wait");
+    const manualWait = await page.locator("#w-connect").innerText();
+    assert.match(manualWait, /Join it with the steps above/, "the by-hand wait asks for the steps");
+    assert.match(manualWait, /wlp4s0 is not on the camera's Wi-Fi yet/);
+    assert.doesNotMatch(manualWait, /carries on|still being set up|up to a minute/, "nothing promises it continues by itself");
+    await page.unroute("**/api/v1/cameras/hotspot_cam/join", manualJoin);
     await page.unroute("**/api/v1/info", paired);
     await page.click("dialog#wizard .dlg-close");
     await shot("cameras");

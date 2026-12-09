@@ -650,13 +650,16 @@ async function wizard(existing) {
       try { j = await api(`cameras/${st.id}/join`); } catch (e) { return; }
       const elapsed = Math.round((Date.now() - started) / 1000);
       // Plain words for the adapter: the raw Supervisor flags ("not configured") read as a failure.
-      const ifState = j.interface ? `<div class="hint">${j.interface.connected ? `Wi-Fi link on ${esc(j.profile.interface)} is up${j.interface.ssid ? " (" + esc(j.interface.ssid) + ")" : ""}.` : `Wi-Fi link on ${esc(j.profile.interface)} is still being set up.`}</div>` : "";
+      const ifState = j.interface ? `<div class="hint">${j.interface.connected ? `Wi-Fi link on ${esc(j.profile.interface)} is up${j.interface.ssid ? " (" + esc(j.interface.ssid) + ")" : ""}.` : j.state === "manual" ? `${esc(j.profile.interface)} is not on the camera's Wi-Fi yet.` : `Wi-Fi link on ${esc(j.profile.interface)} is still being set up.`}</div>` : "";
       const slow = Date.now() - started > 90000 && ["joined", "manual"].includes(j.state)
         ? `<div class="card notice info" style="margin:12px 0 0"><b>Still no answer from the camera.</b><ul>
             <li>Is the camera on and the car within range? Check the signal under <a href="/config/network" target="_top">Settings › System › Network</a> › ${esc(j.profile.interface)} › Search networks.</li>
             <li>${j.interface && !j.interface.connected ? "The interface is not connected: the SSID or password may be wrong (Edit the camera)." : "The interface is connected: check the camera IP (Edit › Details); Home Assistant uses " + esc(j.profile.address || "?") + "."}</li>
             <li>You can close this; the camera is picked up whenever it is in range.</li></ul></div>` : "";
-      const waiting = `<p class="muted"><span class="spinner"></span> Waiting for the camera to answer… Setting up the link can take up to a minute (${elapsed} s so far). This is normal; you can close this and it carries on.</p>`;
+      // Only a join Home Assistant made carries on by itself; a by-hand one waits for the user.
+      const waiting = j.state === "manual"
+        ? `<p class="muted"><span class="spinner"></span> Waiting for the camera to answer once Home Assistant is on its Wi-Fi (${elapsed} s so far). Join it with the steps above; you can close this, and the camera is picked up once it is joined.</p>`
+        : `<p class="muted"><span class="spinner"></span> Waiting for the camera to answer… Setting up the link can take up to a minute (${elapsed} s so far). This is normal; you can close this and it carries on.</p>`;
       let html = "";
       if (j.state === "connecting") html = `<p class="muted"><span class="spinner"></span> Connecting to <b>${esc(j.profile.ssid)}</b> on ${esc(j.profile.interface)}…</p>`;
       else if (j.state === "requested") html = `<p class="muted"><span class="spinner"></span> Asking Home Assistant to join <b>${esc(j.profile.ssid)}</b> on ${esc(j.profile.interface)}…</p>`;
