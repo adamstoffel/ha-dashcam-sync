@@ -7,7 +7,13 @@ from typing import Any
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DOMAIN, ISSUE_ANNOUNCED_ADAPTER, ISSUE_API_MISMATCH, ISSUE_APP_UNREACHABLE
+from .const import (
+    DOMAIN,
+    ISSUE_ANNOUNCED_ADAPTER,
+    ISSUE_API_MISMATCH,
+    ISSUE_APP_UNREACHABLE,
+    ISSUE_RELEASE_MISMATCH,
+)
 from .coordinator import DashcamSyncConfigEntry
 
 ERRORS = {
@@ -17,6 +23,7 @@ ERRORS = {
     "no_wifi_adapter",
 }
 FIXABLE = {"camera_playback_mode", "subnet_overlap", "default_route_changed", "storage_low"}
+OWN = {ISSUE_API_MISMATCH, ISSUE_ANNOUNCED_ADAPTER, ISSUE_APP_UNREACHABLE, ISSUE_RELEASE_MISMATCH}
 
 
 def _placeholders(issue: dict[str, Any], camera_name: str) -> dict[str, str]:
@@ -39,8 +46,17 @@ class IssueSync:
     def __init__(self, hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
+        # A reload keeps the issues, and with them what was ignored (see async_unload). Adopt
+        # them, so the first update deletes those the app no longer reports.
         self._active: set[str] = set()
         self._own: set[str] = set()
+        for (domain, iid), issue in ir.async_get(hass).issues.items():
+            if domain != DOMAIN or not issue.active:
+                continue
+            if (issue.data or {}).get("entry_id") == entry.entry_id:
+                self._active.add(iid)
+            elif iid in OWN:
+                self._own.add(iid)
 
     @callback
     def async_update(self) -> None:
@@ -85,6 +101,12 @@ class IssueSync:
         elif key in self._own:
             ir.async_delete_issue(self.hass, DOMAIN, key)
             self._own.discard(key)
+
+    @callback
+    def async_unload(self) -> None:
+        """Keep the issues over a reload: deleting one would forget that it was ignored."""
+        if self.entry.disabled_by is not None:
+            self.async_clear()
 
     @callback
     def async_clear(self) -> None:

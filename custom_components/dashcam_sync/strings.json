@@ -301,7 +301,8 @@
           "app_unavailable": "The Dashcam Sync app did not answer."
         },
         "abort": {
-          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears.",
+          "issue_cleared": "This problem has cleared; there is nothing to ignore."
         }
       }
     },
@@ -327,7 +328,8 @@
           "app_unavailable": "The Dashcam Sync app did not answer."
         },
         "abort": {
-          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears.",
+          "issue_cleared": "This problem has cleared; there is nothing to ignore."
         }
       }
     },
@@ -352,7 +354,8 @@
           "app_unavailable": "The Dashcam Sync app did not answer or the camera is out of range."
         },
         "abort": {
-          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears.",
+          "issue_cleared": "This problem has cleared; there is nothing to ignore."
         }
       }
     },
@@ -389,7 +392,8 @@
           "app_unavailable": "The Dashcam Sync app did not answer."
         },
         "abort": {
-          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears.",
+          "issue_cleared": "This problem has cleared; there is nothing to ignore."
         }
       }
     },

@@ -12,6 +12,7 @@ from homeassistant.core import Event, EventStateChangedData, HomeAssistant, call
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import ConfigType
@@ -36,6 +37,7 @@ from .const import (
     MIN_API_VERSION,
 )
 from .coordinator import DashcamSyncConfigEntry, DashcamSyncCoordinator, DashcamSyncRuntimeData
+from .issues import OWN as ISSUES_OWN
 from .issues import IssueSync
 from .services import async_setup_services
 from .views import ClipFileView, ClipThumbView
@@ -107,7 +109,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) 
     entry.runtime_data.hub_device_id = hub_device.id
 
     issues = IssueSync(hass, entry)
-    entry.runtime_data.cleanups.append(issues.async_clear)
+    entry.runtime_data.cleanups.append(issues.async_unload)
     app_api = int(info.get("api_version", 0))
     issues.async_set_own(
         ISSUE_API_MISMATCH,
@@ -232,6 +234,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry)
         for cleanup in entry.runtime_data.cleanups:
             cleanup()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> None:
+    """Removed: its repairs go too (a reload keeps them, so Ignore is not forgotten)."""
+    registry = ir.async_get(hass)
+    for domain, iid in list(registry.issues):
+        issue = registry.issues[(domain, iid)]
+        if domain == DOMAIN and (
+            (issue.data or {}).get("entry_id") == entry.entry_id or iid in ISSUES_OWN
+        ):
+            ir.async_delete_issue(hass, DOMAIN, iid)
 
 
 async def async_remove_config_entry_device(

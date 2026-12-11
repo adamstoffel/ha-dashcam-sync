@@ -60,6 +60,8 @@ class DashcamSyncFixFlow(RepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Hide the issue. It stays hidden while the app reports it; a new occurrence shows."""
+        if ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id) is None:
+            return self.async_abort(reason="issue_cleared")  # it cleared while this was open
         ir.async_ignore_issue(self.hass, DOMAIN, self.issue_id, True)
         return self.async_abort(reason="issue_ignored")
 

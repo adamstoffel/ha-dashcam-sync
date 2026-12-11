@@ -123,7 +123,15 @@ async def test_api_version_mismatch_and_announced_adapter_issues(
     assert adapter is not None and adapter.translation_placeholders == {"adapters": "wlan0"}
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-    assert registry.async_get_issue(DOMAIN, "api_mismatch") is None  # cleaned up on unload
+    # An unload (as in a reload) keeps it, so an Ignore on it is not forgotten...
+    assert registry.async_get_issue(DOMAIN, "api_mismatch") is not None
+    from homeassistant.config_entries import ConfigEntryDisabler
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, "api_mismatch") is None  # ...disabling clears it
 
 
 @pytest.mark.parametrize(
@@ -386,3 +394,69 @@ async def test_a_fixable_repair_can_be_ignored(
     fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": ISSUES[:1]}})
     await hass.async_block_till_done()
     assert registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car").dismissed_version
+
+
+async def _ignore(hass: HomeAssistant, iid: str) -> dict:
+    flow = await async_create_fix_flow(
+        hass, iid, ir.async_get(hass).async_get_issue(DOMAIN, iid).data
+    )
+    flow.hass, flow.handler, flow.issue_id = hass, DOMAIN, iid
+    return await flow.async_step_ignore()
+
+
+async def test_an_ignored_repair_stays_ignored_across_a_reload(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """Saving the integration's options reloads it; that must not undo Ignore."""
+    registry = ir.async_get(hass)
+    fake_api.status["issues"] = ISSUES[:2]
+    fake_api.push({"type": "snapshot", **fake_api.status})
+    await hass.async_block_till_done()
+    assert (await _ignore(hass, "camera_playback_mode_family_car"))["reason"] == "issue_ignored"
+
+    fake_api.status["issues"] = ISSUES[:1]  # the overlap cleared while unloaded
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    issue = registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car")
+    assert issue is not None and issue.dismissed_version, "still ignored after the reload"
+    assert registry.async_get_issue(DOMAIN, "subnet_overlap_family_car") is None, "stale one gone"
+
+
+async def test_disabling_or_removing_the_integration_clears_its_repairs(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    from homeassistant.config_entries import ConfigEntryDisabler
+
+    registry = ir.async_get(hass)
+    fake_api.status["issues"] = ISSUES[:1]
+    fake_api.push({"type": "snapshot", **fake_api.status})
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car") is not None
+    await hass.config_entries.async_set_disabled_by(loaded.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert not [i for i in registry.issues.values() if i.domain == DOMAIN]
+
+    await hass.config_entries.async_set_disabled_by(loaded.entry_id, None)
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car") is not None
+    await hass.config_entries.async_remove(loaded.entry_id)
+    await hass.async_block_till_done()
+    assert not [i for i in registry.issues.values() if i.domain == DOMAIN]
+
+
+async def test_ignoring_a_repair_that_already_cleared_ends_quietly(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """The app can clear the issue while its menu is open; Ignore must not raise."""
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": ISSUES[:1]}})
+    await hass.async_block_till_done()
+    iid = "camera_playback_mode_family_car"
+    flow = await async_create_fix_flow(
+        hass, iid, ir.async_get(hass).async_get_issue(DOMAIN, iid).data
+    )
+    flow.hass, flow.handler, flow.issue_id = hass, DOMAIN, iid
+    await flow.async_step_init()
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": []}})
+    await hass.async_block_till_done()
+    result = await flow.async_step_ignore()
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "issue_cleared"
