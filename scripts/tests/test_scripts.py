@@ -260,8 +260,13 @@ def test_releases_only_run_by_hand() -> None:
     assert "GITHUB_STEP_SUMMARY" in store and "::warning" in store
     assert "permissions:\n      contents: read" in store
     assert "uses: actions/create-github-app-token@v3" in store
-    assert "RELEASE_CLIENT_ID: ${{ vars.RELEASE_CLIENT_ID || secrets.RELEASE_CLIENT_ID }}" in store
-    assert "if: env.RELEASE_CLIENT_ID != ''" in store  # a step's if: cannot read secrets
+    assert (
+        "RELEASE_CLIENT_ID: ${{ vars.RELEASE_CLIENT_ID || secrets.RELEASE_CLIENT_ID }}"
+        in store
+    )
+    assert (
+        "if: env.RELEASE_CLIENT_ID != ''" in store
+    )  # a step's if: cannot read secrets
     assert "client-id: ${{ env.RELEASE_CLIENT_ID }}" in store
     assert "private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}" in store
     assert (
@@ -506,7 +511,8 @@ def test_the_last_release_step_says_what_the_store_pull_request_changes(
     assert "::warning title=Not in the app store yet::" in run.stdout
     assert f"## Next step: offer {release} in the app store" in summary
     assert f"python scripts/check_versions.py --set-store v{release}" in summary
-    assert f"git switch -c store-{release} origin/main" in summary
+    assert f"git switch -C store-{release} origin/main" in summary
+    assert f"git push --force-with-lease -u origin store-{release}" in summary
     assert '-version: "2026.1.0"' in summary and f'+version: "{release}"' in summary
     assert "@V@" not in summary
 
@@ -548,7 +554,7 @@ def _bot_step(
         f'echo "$@" >> {log}\n'
         'case "$1 $2" in\n'
         '  "api users/"*) echo 4242 ;;\n'
-        f'  "pr list") echo "{open_pr}" ;;\n'
+        f"  \"pr list\") cat <<'JSON'\n{open_pr or '[]'}\nJSON\n ;;\n"
         '  "pr create") echo https://github.com/o/r/pull/7 ;;\n'
         f'  "pr merge") exit {0 if auto_merge else 1} ;;\n'
         "esac\n"
@@ -626,10 +632,68 @@ def test_the_release_bot_opens_the_store_pull_request_and_turns_on_auto_merge(
 
 
 def test_a_rerun_reuses_the_open_store_pull_request(tmp_path: Path) -> None:
-    run, _, _, log = _bot_step(tmp_path, open_pr="https://github.com/o/r/pull/5")
+    run, _, _, log = _bot_step(
+        tmp_path,
+        open_pr='[{"url": "https://github.com/fork/r/pull/4", "isCrossRepository": true},'
+        ' {"url": "https://github.com/o/r/pull/5", "isCrossRepository": false}]',
+    )
     assert run.returncode == 0, run.stdout + run.stderr
     assert not any(c.startswith("pr create") for c in log.splitlines())
     assert "pr merge https://github.com/o/r/pull/5 --auto --squash" in log.splitlines()
+
+
+def test_the_release_bot_never_takes_up_a_forks_pull_request(tmp_path: Path) -> None:
+    """--head matches the branch name in any repository: a fork's store-<version> pull
+    request must not get auto-merge; the bot opens its own instead."""
+    release = next(iter(set(versions.collect().values())))
+    run, _, _, log = _bot_step(
+        tmp_path,
+        open_pr='[{"url": "https://github.com/fork/r/pull/4", "isCrossRepository": true}]',
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    calls = log.splitlines()
+    assert any(
+        c.startswith(f"pr list --base main --head store-{release}") for c in calls
+    )
+    assert any(
+        c.startswith(f"pr create --base main --head store-{release}") for c in calls
+    )
+    assert "pr merge https://github.com/o/r/pull/7 --auto --squash" in calls
+    assert not any("fork/r/pull/4" in c for c in calls)
+
+
+def test_the_manual_commands_work_after_the_bot_pushed_the_branch(
+    tmp_path: Path,
+) -> None:
+    """The bot pushed store-<version>, then failed (say, opening the pull request): the
+    summary's commands, run as written, must still push, not stop at non-fast-forward."""
+    release = next(iter(set(versions.collect().values())))
+    _, _, root, _ = _bot_step(tmp_path)
+    subprocess.run(["git", "switch", "-q", "--detach", "main"], cwd=root, check=True)
+    summary_tmp = tmp_path / "manual"
+    summary_tmp.mkdir()
+    _, summary = _store_step(summary_tmp, "2026.1.0", f"v{release}")
+    block = summary[summary.index("```sh\n") + len("```sh\n") :]
+    block = block[: block.index("```")]
+    env = {
+        "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }  # fmt: skip
+    run = subprocess.run(
+        ["bash", "-e", "-c", block],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    changed = subprocess.run(
+        ["git", "--git-dir", str(tmp_path / "origin.git"), "diff", "--name-only", "main", f"store-{release}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()  # fmt: skip
+    assert changed == ["app/dashcam_sync/config.yaml"]
 
 
 def test_the_release_bot_says_so_when_auto_merge_is_off(tmp_path: Path) -> None:

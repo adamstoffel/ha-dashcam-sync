@@ -28,11 +28,12 @@ The Supervisor offers an app update as soon as it sees a new `version` in `confi
    If the bot is not set up, or opening the PR failed, the job warns "Not in the app store yet" and writes the commands to the run summary:
    ```sh
    git fetch origin
-   git switch -c store-<version> origin/main
+   git switch -C store-<version> origin/main
    python scripts/check_versions.py --set-store v<version>
    git commit -am "Offer <version> in the app store"
-   git push -u origin store-<version>
+   git push --force-with-lease -u origin store-<version>
    ```
+   The lease replaces a `store-<version>` branch the run already pushed (same change) and refuses anything newer.
    Open the PR and merge it once CI is green. In a session limited to one working branch, make that branch's only change the `config.yaml` line.
 
    Until it merges, Home Assistant does not offer the app update. Anyone who updates the integration then gets the "app is a different release" repair. Tell the user it is pending; do not report the release as done.

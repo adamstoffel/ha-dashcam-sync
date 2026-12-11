@@ -252,7 +252,10 @@ jobs:
           git commit -qam "Offer $v in the app store"
           # The branch is this job's own: a re-run replaces what an earlier run pushed.
           git push --force origin "HEAD:refs/heads/$branch"
-          url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          # --head matches the branch name in any repository: never pick up a fork's
+          # pull request of the same name and turn on auto-merge for its changes.
+          url="$(gh pr list --base main --head "$branch" --state open --json url,isCrossRepository |
+            jq -r '[.[] | select(.isCrossRepository == false)][0].url // empty')"
           if [ -z "$url" ]; then
             url="$(gh pr create --base main --head "$branch" --title "Offer $v in the app store" \
               --body "Sets \`version\` in \`app/dashcam_sync/config.yaml\` to $v, now that the Release run has published its images and the GitHub release. Home Assistant offers the app update once this merges. Opened by the Release workflow; it merges by itself once CI is green.")"
@@ -277,11 +280,13 @@ jobs:
 
           ```sh
           git fetch origin
-          git switch -c store-@V@ origin/main
+          git switch -C store-@V@ origin/main
           python scripts/check_versions.py --set-store v@V@
           git commit -am "Offer @V@ in the app store"
-          git push -u origin store-@V@
+          git push --force-with-lease -u origin store-@V@
           ```
+
+          (`--force-with-lease`: if this run got as far as pushing `store-@V@`, this replaces it with the same change.)
 
           Open a pull request from `store-@V@` and merge it once CI is green (CI checks that the images exist). The change:
           EOF
