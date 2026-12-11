@@ -37,15 +37,24 @@ def _placeholders(issue: dict[str, Any], camera_name: str) -> dict[str, str]:
     return values
 
 
+def issue_id(entry_id: str, key: str, camera: str | None = None, *, own: bool = False) -> str:
+    """The repair's id. It starts with the entry's id, so whose it is survives a restart.
+
+    Home Assistant restores saved repairs without their data, so the id is the only place
+    an owner can be kept; with two apps set up, each entry touches only its own repairs.
+    """
+    return f"{entry_id}_{key}" if own else f"{entry_id}_{key}_{camera or 'hub'}"
+
+
+def _owned(iid: str, entry_id: str) -> bool:
+    return iid.startswith(f"{entry_id}_")
+
+
 @callback
 def async_clear_entry_issues(hass: HomeAssistant, entry_id: str) -> None:
-    """Delete an entry's repairs (and the integration's own, which have no entry)."""
-    registry = ir.async_get(hass)
-    for domain, iid in list(registry.issues):
-        issue = registry.issues[(domain, iid)]
-        if domain == DOMAIN and (
-            iid in OWN or not issue.active or (issue.data or {}).get("entry_id") == entry_id
-        ):
+    """Delete one entry's repairs, and no other entry's."""
+    for domain, iid in list(ir.async_get(hass).issues):
+        if domain == DOMAIN and _owned(iid, entry_id):
             ir.async_delete_issue(hass, DOMAIN, iid)
 
 
@@ -69,37 +78,38 @@ def async_clear_when_disabled(hass: HomeAssistant, entry: DashcamSyncConfigEntry
     entry.async_on_state_change(_changed)
 
 
-def issue_id(key: str, camera: str | None) -> str:
-    return f"{key}_{camera or 'hub'}"
-
-
 class IssueSync:
     """Creates and deletes repair issues so they track the app's current state."""
 
     def __init__(self, hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        # A reload keeps the issues, and with them what was ignored (see async_unload). Adopt
-        # them, so the first update deletes those the app no longer reports.
+        # A reload keeps the repairs, and with them what was ignored (see async_unload).
+        # Adopt this entry's, active or restored inactive after a restart (still ignored),
+        # so the first update deletes those the app no longer reports: an Ignore for a
+        # problem that cleared meanwhile must not hide its next occurrence.
         self._active: set[str] = set()
         self._own: set[str] = set()
-        # After a restart Home Assistant restores them inactive and without data, still
-        # ignored: adopt those too, or an Ignore for a problem that cleared meanwhile would
-        # hide its next occurrence.
-        for (domain, iid), issue in ir.async_get(hass).issues.items():
+        own_ids = {issue_id(entry.entry_id, key, own=True) for key in OWN}
+        entries = {e.entry_id for e in hass.config_entries.async_entries(DOMAIN)}
+        for domain, iid in list(ir.async_get(hass).issues):
             if domain != DOMAIN:
                 continue
-            if iid in OWN:
+            if iid in own_ids:
                 self._own.add(iid)
-            elif (issue.data or {}).get("entry_id") == entry.entry_id or not issue.active:
+            elif _owned(iid, entry.entry_id):
                 self._active.add(iid)
+            elif not any(_owned(iid, other) for other in entries):
+                # An id from before repairs carried their entry: nothing can own it now.
+                # If the problem lasts, it is raised again under its new id at once.
+                ir.async_delete_issue(hass, DOMAIN, iid)
 
     @callback
     def async_update(self) -> None:
         coordinator = self.entry.runtime_data.coordinator
         wanted: dict[str, dict[str, Any]] = {}
         for issue in coordinator.hub.get("issues", []):
-            wanted[issue_id(issue["key"], issue.get("camera"))] = issue
+            wanted[issue_id(self.entry.entry_id, issue["key"], issue.get("camera"))] = issue
         for stale in self._active - set(wanted):
             ir.async_delete_issue(self.hass, DOMAIN, stale)
         for iid, issue in wanted.items():
@@ -123,20 +133,21 @@ class IssueSync:
     @callback
     def async_set_own(self, key: str, active: bool, **placeholders: str) -> None:
         """Integration-side issues: API mismatch, announced adapter, app unreachable."""
+        iid = issue_id(self.entry.entry_id, key, own=True)
         if active:
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                key,
+                iid,
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=key,
                 translation_placeholders=placeholders or None,
             )
-            self._own.add(key)
-        elif key in self._own:
-            ir.async_delete_issue(self.hass, DOMAIN, key)
-            self._own.discard(key)
+            self._own.add(iid)
+        elif iid in self._own:
+            ir.async_delete_issue(self.hass, DOMAIN, iid)
+            self._own.discard(iid)
 
     @callback
     def async_unload(self) -> None:

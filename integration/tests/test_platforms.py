@@ -362,7 +362,9 @@ async def test_hub_push_updates_storage_and_issues(
     )
     from homeassistant.helpers import issue_registry as ir
 
-    assert ir.async_get(hass).async_get_issue("dashcam_sync", "unsupported_camera_family_car")
+    assert ir.async_get(hass).async_get_issue(
+        "dashcam_sync", f"{loaded.entry_id}_unsupported_camera_family_car"
+    )
 
 
 async def test_writes_force_a_fresh_read_even_with_a_live_socket(

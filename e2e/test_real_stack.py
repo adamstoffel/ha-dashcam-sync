@@ -68,9 +68,7 @@ async def synced(hass: HomeAssistant, stack: Stack) -> None:
 
 async def test_camera_to_entities(hass: HomeAssistant, stack: Stack) -> None:
     await synced(hass, stack)
-    assert (
-        stack.camera.recording and stack.camera.mode == "movie"
-    )  # restored after the session
+    assert stack.camera.recording and stack.camera.mode == "movie"  # restored after the session
     assert hass.states.get("binary_sensor.family_car_connected").state == STATE_ON
     assert hass.states.get("sensor.family_car_sync_status").state == "idle"
     assert hass.states.get("sensor.family_car_clips_remaining").state == "0"
@@ -82,7 +80,9 @@ async def test_camera_to_entities(hass: HomeAssistant, stack: Stack) -> None:
     # post-processing; the last-sync state awaited above can arrive before it.
     await wait_for(
         hass,
-        lambda: hass.states.get("sensor.family_car_last_event_clip").state.startswith("2026-11-22T"),  # type: ignore[union-attr]
+        lambda: hass.states.get("sensor.family_car_last_event_clip").state.startswith(
+            "2026-11-22T"
+        ),  # type: ignore[union-attr]
         describe=lambda: stack_state(hass, stack),
     )
     # The real integration tells the real app which release it is: a matched pair, so the
@@ -91,12 +91,15 @@ async def test_camera_to_entities(hass: HomeAssistant, stack: Stack) -> None:
     assert pairing["connected"] and pairing["matches"], pairing
     from homeassistant.helpers import issue_registry as ir
 
-    assert ir.async_get(hass).async_get_issue("dashcam_sync", "release_mismatch") is None
+    assert (
+        ir.async_get(hass).async_get_issue(
+            "dashcam_sync", f"{stack.entry.entry_id}_release_mismatch"
+        )
+        is None
+    )
 
 
-async def test_media_browser_resolves_real_clips(
-    hass: HomeAssistant, stack: Stack
-) -> None:
+async def test_media_browser_resolves_real_clips(hass: HomeAssistant, stack: Stack) -> None:
     await synced(hass, stack)
     assert await async_setup_component(hass, "media_source", {})
     root = await async_browse_media(hass, "media-source://dashcam_sync")
@@ -114,9 +117,7 @@ async def test_media_browser_resolves_real_clips(
     media = await async_resolve_media(hass, clips.children[0].media_content_id, None)
     assert media.mime_type == "video/mp4"
     with pytest.raises(BrowseError):
-        await async_browse_media(
-            hass, "media-source://dashcam_sync/family_car/2026-11-22/bogus"
-        )
+        await async_browse_media(hass, "media-source://dashcam_sync/family_car/2026-11-22/bogus")
 
 
 async def test_clip_file_is_served_byte_for_byte(
@@ -124,9 +125,7 @@ async def test_clip_file_is_served_byte_for_byte(
 ) -> None:
     await synced(hass, stack)
     clip = next(
-        c
-        for c in stack.daemon.cat.list_clips(camera="family_car")
-        if c.kind.value == "event"
+        c for c in stack.daemon.cat.list_clips(camera="family_car") if c.kind.value == "event"
     )
     media = stack.media
     real = resolve_clip_path
@@ -144,9 +143,7 @@ async def test_clip_file_is_served_byte_for_byte(
 async def test_actions_reach_the_real_app(hass: HomeAssistant, stack: Stack) -> None:
     await synced(hass, stack)
     clip = next(
-        c
-        for c in stack.daemon.cat.list_clips(camera="family_car")
-        if c.kind.value == "normal"
+        c for c in stack.daemon.cat.list_clips(camera="family_car") if c.kind.value == "normal"
     )
     content_id = f"media-source://dashcam_sync/clip/{clip.id}"
     await hass.services.async_call(
@@ -185,9 +182,7 @@ async def test_actions_reach_the_real_app(hass: HomeAssistant, stack: Stack) -> 
     await asyncio.sleep(0.3)
     assert not path.exists()
     assert not any(str(clip.id) in str(u) for u in stack.camera.requests_files)  # type: ignore[attr-defined]
-    assert all(
-        c.id != clip.id for c in stack.daemon.cat.list_clips(camera="family_car")
-    )
+    assert all(c.id != clip.id for c in stack.daemon.cat.list_clips(camera="family_car"))
 
 
 async def test_switch_and_select_round_trip_through_the_app_options(
@@ -208,9 +203,7 @@ async def test_switch_and_select_round_trip_through_the_app_options(
         {"entity_id": "switch.family_car_auto_sync"},
         blocking=True,
     )
-    await wait_for(
-        hass, lambda: hass.states.get("switch.family_car_auto_sync").state == "off"
-    )
+    await wait_for(hass, lambda: hass.states.get("switch.family_car_auto_sync").state == "off")
     assert stack.daemon.options.camera("family_car").enabled is False  # type: ignore[union-attr]
 
 
@@ -226,9 +219,7 @@ async def test_push_updates_arrive_from_the_real_websocket(
         "button", "press", {"entity_id": "button.family_car_sync_now"}, blocking=True
     )
     await wait_for(hass, lambda: any(e.get("type") == "session" for e in events))
-    assert any(
-        e.get("result") == "sync_completed" for e in events if e["type"] == "session"
-    )
+    assert any(e.get("result") == "sync_completed" for e in events if e["type"] == "session")
 
 
 async def test_sync_now_when_out_of_range_is_a_clean_error(
@@ -266,7 +257,9 @@ async def test_app_issues_become_repairs(hass: HomeAssistant, stack: Stack) -> N
     await wait_for(
         hass,
         lambda: (
-            registry.async_get_issue(DOMAIN, "unsupported_camera_family_car")
+            registry.async_get_issue(
+                DOMAIN, f"{stack.entry.entry_id}_unsupported_camera_family_car"
+            )
             is not None
         ),
     )
@@ -285,9 +278,17 @@ async def test_the_panel_asks_home_assistant_to_join_a_hotspot(
 
     def add(raw: dict) -> None:
         raw["cameras"].append(
-            {"id": "hot", "name": "Hot", "connection": "hotspot", "interface": "wlan0",
-             "ssid": "CARDV", "wifi_password": "pw", "host": "127.0.0.1:9",
-             "driver": "auto", "enabled": True}  # fmt: skip
+            {
+                "id": "hot",
+                "name": "Hot",
+                "connection": "hotspot",
+                "interface": "wlan0",
+                "ssid": "CARDV",
+                "wifi_password": "pw",
+                "host": "127.0.0.1:9",
+                "driver": "auto",
+                "enabled": True,
+            }  # fmt: skip
         )
 
     await stack.daemon.update_raw_options(add)
