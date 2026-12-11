@@ -460,3 +460,61 @@ async def test_ignoring_a_repair_that_already_cleared_ends_quietly(
     await hass.async_block_till_done()
     result = await flow.async_step_ignore()
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "issue_cleared"
+
+
+async def test_a_restart_forgets_ignore_for_a_problem_that_cleared(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """Home Assistant restores saved issues inactive, without data but still ignored.
+
+    If the problem cleared meanwhile, that old Ignore must not hide its next occurrence.
+    """
+    import dataclasses
+
+    registry = ir.async_get(hass)
+    iid = "camera_playback_mode_family_car"
+    fake_api.status["issues"] = ISSUES[:1]
+    fake_api.push({"type": "snapshot", **fake_api.status})
+    await hass.async_block_till_done()
+    await _ignore(hass, iid)
+    await hass.config_entries.async_unload(loaded.entry_id)
+    await hass.async_block_till_done()
+    # What a restart leaves: the issue inactive, its data gone, its dismissal kept.
+    registry.issues[(DOMAIN, iid)] = dataclasses.replace(
+        registry.issues[(DOMAIN, iid)], active=False, data=None
+    )
+    fake_api.status["issues"] = []  # the camera was restored while Home Assistant was down
+    assert await hass.config_entries.async_setup(loaded.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, iid) is None
+
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": ISSUES[:1]}})
+    await hass.async_block_till_done()
+    issue = registry.async_get_issue(DOMAIN, iid)
+    assert issue is not None and issue.dismissed_version is None, "the new occurrence shows"
+
+
+async def test_disabling_after_a_failed_reload_clears_the_repairs(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """A reload that fails leaves the entry not loaded; disabling it then skips unload."""
+    from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+
+    registry = ir.async_get(hass)
+    fake_api.status["issues"] = ISSUES[:1]
+    fake_api.push({"type": "snapshot", **fake_api.status})
+    await hass.async_block_till_done()
+    fake_api.status_error = DashcamSyncConnectionError("app offline")
+    fake_api.error = DashcamSyncConnectionError("app offline")
+    await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    assert loaded.state is not ConfigEntryState.LOADED
+    assert registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car") is not None
+
+    await hass.config_entries.async_set_disabled_by(loaded.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert not [
+        i
+        for i in registry.issues.values()
+        if i.domain == DOMAIN and i.issue_id != "app_unreachable"
+    ]

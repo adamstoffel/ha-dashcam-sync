@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
@@ -36,6 +37,38 @@ def _placeholders(issue: dict[str, Any], camera_name: str) -> dict[str, str]:
     return values
 
 
+@callback
+def async_clear_entry_issues(hass: HomeAssistant, entry_id: str) -> None:
+    """Delete an entry's repairs (and the integration's own, which have no entry)."""
+    registry = ir.async_get(hass)
+    for domain, iid in list(registry.issues):
+        issue = registry.issues[(domain, iid)]
+        if domain == DOMAIN and (
+            iid in OWN or not issue.active or (issue.data or {}).get("entry_id") == entry_id
+        ):
+            ir.async_delete_issue(hass, DOMAIN, iid)
+
+
+@callback
+def async_clear_when_disabled(hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> None:
+    """Clear the repairs once the entry is disabled, loaded or not.
+
+    Disabling an entry that is not loaded (a reload that failed, say) skips its unload, so
+    unload cannot be relied on. The listener stays on the entry; it is added once.
+    """
+    added: set[str] = hass.data.setdefault(f"{DOMAIN}_disable_listeners", set())
+    if entry.entry_id in added:
+        return
+    added.add(entry.entry_id)
+
+    @callback
+    def _changed() -> None:
+        if entry.disabled_by is not None and entry.state is ConfigEntryState.NOT_LOADED:
+            async_clear_entry_issues(hass, entry.entry_id)
+
+    entry.async_on_state_change(_changed)
+
+
 def issue_id(key: str, camera: str | None) -> str:
     return f"{key}_{camera or 'hub'}"
 
@@ -50,13 +83,16 @@ class IssueSync:
         # them, so the first update deletes those the app no longer reports.
         self._active: set[str] = set()
         self._own: set[str] = set()
+        # After a restart Home Assistant restores them inactive and without data, still
+        # ignored: adopt those too, or an Ignore for a problem that cleared meanwhile would
+        # hide its next occurrence.
         for (domain, iid), issue in ir.async_get(hass).issues.items():
-            if domain != DOMAIN or not issue.active:
+            if domain != DOMAIN:
                 continue
-            if (issue.data or {}).get("entry_id") == entry.entry_id:
-                self._active.add(iid)
-            elif iid in OWN:
+            if iid in OWN:
                 self._own.add(iid)
+            elif (issue.data or {}).get("entry_id") == entry.entry_id or not issue.active:
+                self._active.add(iid)
 
     @callback
     def async_update(self) -> None:
@@ -104,9 +140,10 @@ class IssueSync:
 
     @callback
     def async_unload(self) -> None:
-        """Keep the issues over a reload: deleting one would forget that it was ignored."""
-        if self.entry.disabled_by is not None:
-            self.async_clear()
+        """Keep the issues over a reload: deleting one would forget that it was ignored.
+
+        Disabling clears them (async_clear_when_disabled), as does removing the entry.
+        """
 
     @callback
     def async_clear(self) -> None:
@@ -121,5 +158,7 @@ __all__ = [
     "ISSUE_API_MISMATCH",
     "ISSUE_APP_UNREACHABLE",
     "IssueSync",
+    "async_clear_entry_issues",
+    "async_clear_when_disabled",
     "issue_id",
 ]

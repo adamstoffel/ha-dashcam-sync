@@ -12,7 +12,6 @@ from homeassistant.core import Event, EventStateChangedData, HomeAssistant, call
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import ConfigType
@@ -37,8 +36,7 @@ from .const import (
     MIN_API_VERSION,
 )
 from .coordinator import DashcamSyncConfigEntry, DashcamSyncCoordinator, DashcamSyncRuntimeData
-from .issues import OWN as ISSUES_OWN
-from .issues import IssueSync
+from .issues import IssueSync, async_clear_entry_issues, async_clear_when_disabled
 from .services import async_setup_services
 from .views import ClipFileView, ClipThumbView
 from .wifi import (
@@ -76,6 +74,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> bool:
+    async_clear_when_disabled(hass, entry)  # first: a setup that fails must not skip it
     integration_version = str((await async_get_integration(hass, DOMAIN)).version or "")
     api = DashcamSyncApi(
         async_get_clientsession(hass),
@@ -238,13 +237,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry)
 
 async def async_remove_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> None:
     """Removed: its repairs go too (a reload keeps them, so Ignore is not forgotten)."""
-    registry = ir.async_get(hass)
-    for domain, iid in list(registry.issues):
-        issue = registry.issues[(domain, iid)]
-        if domain == DOMAIN and (
-            (issue.data or {}).get("entry_id") == entry.entry_id or iid in ISSUES_OWN
-        ):
-            ir.async_delete_issue(hass, DOMAIN, iid)
+    async_clear_entry_issues(hass, entry.entry_id)
 
 
 async def async_remove_config_entry_device(
