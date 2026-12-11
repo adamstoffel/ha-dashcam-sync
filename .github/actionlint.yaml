@@ -1,0 +1,8 @@
+# actionlint's built-in list of action inputs predates create-github-app-token v3's
+# client-id input (app-id is deprecated there). Only those two messages are ignored,
+# only in the release workflow.
+paths:
+  .github/workflows/release.yml:
+    ignore:
+      - 'input "client-id" is not defined in action "actions/create-github-app-token@v3"'
+      - 'missing input "app-id" which is required by action "actions/create-github-app-token@v3"'

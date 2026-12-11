@@ -30,7 +30,9 @@ def test_versions_agree_with_the_current_tag() -> None:
     assert versions.check(f"v{current}") == []
 
 
-def test_the_app_store_version_lags_but_never_leads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_app_store_version_lags_but_never_leads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """config.yaml moves only when a release has published its images."""
     release = next(iter(set(versions.collect().values())))
     config = tmp_path / "config.yaml"
@@ -39,7 +41,10 @@ def test_the_app_store_version_lags_but_never_leads(tmp_path: Path, monkeypatch:
     assert versions.check(None) == []  # behind the release version: fine
     assert versions.check(f"v{release}") == []  # and at release time too
     assert versions.set_store(release) is True
-    assert 'version: "' + release + '"' in config.read_text() and "slug: y" in config.read_text()
+    assert (
+        'version: "' + release + '"' in config.read_text()
+        and "slug: y" in config.read_text()
+    )
     assert versions.set_store(release) is False  # already offered
     assert versions.set_store("2026.1.0") is False  # never moves back
     config.write_text('version: "2099.1.0"\n')
@@ -76,9 +81,15 @@ def test_the_store_images_are_the_ones_the_supervisor_pulls(
         'name: x\nversion: "2026.1.0b3"\nslug: y\nimage: ghcr.io/o/app-{arch}\narch:\n  - amd64\n  - aarch64\ninit: false\n'
     )
     monkeypatch.setattr(versions, "CONFIG", config)
-    assert versions.store_images() == ["ghcr.io/o/app-amd64:2026.1.0b3", "ghcr.io/o/app-aarch64:2026.1.0b3"]
+    assert versions.store_images() == [
+        "ghcr.io/o/app-amd64:2026.1.0b3",
+        "ghcr.io/o/app-aarch64:2026.1.0b3",
+    ]
     assert versions.main(["--store-images"]) == 0
-    assert capsys.readouterr().out.split() == ["ghcr.io/o/app-amd64:2026.1.0b3", "ghcr.io/o/app-aarch64:2026.1.0b3"]
+    assert capsys.readouterr().out.split() == [
+        "ghcr.io/o/app-amd64:2026.1.0b3",
+        "ghcr.io/o/app-aarch64:2026.1.0b3",
+    ]
     # A config.yaml the template cannot be read from is an error, not an empty list
     # (an empty list would let CI pass without checking anything).
     config.write_text('version: "2026.1.0b3"\narch:\n  - amd64\n')
@@ -100,7 +111,11 @@ def test_the_real_store_images() -> None:
 
 
 def test_a_beta_sorts_before_its_release() -> None:
-    assert versions.order("2026.11.0b2") < versions.order("2026.11.0") < versions.order("2026.11.1b1")
+    assert (
+        versions.order("2026.11.0b2")
+        < versions.order("2026.11.0")
+        < versions.order("2026.11.1b1")
+    )
 
 
 def test_versions_reject_a_mismatched_tag() -> None:
@@ -214,10 +229,20 @@ def test_releases_only_run_by_hand() -> None:
             assert "workflows/release.yml" not in (wf / name).read_text(), name
     assert "if: github.ref != 'refs/heads/main'" in release  # a run on a branch stops
     assert "group: release\n  cancel-in-progress: false" in release
-    assert "is already released" in release and "already points at another commit" in release
-    assert '*"HTTP 404"*) ;;' in release  # only "no such release" goes on; other failures stop
-    assert 'check_versions.py "$TAG"' in release and 'check_hardware_gate.py "$TAG"' in release
-    assert "WANTED: ${{ inputs.version }}" in release  # the input reaches the shell as data
+    assert (
+        "is already released" in release
+        and "already points at another commit" in release
+    )
+    assert (
+        '*"HTTP 404"*) ;;' in release
+    )  # only "no such release" goes on; other failures stop
+    assert (
+        'check_versions.py "$TAG"' in release
+        and 'check_hardware_gate.py "$TAG"' in release
+    )
+    assert (
+        "WANTED: ${{ inputs.version }}" in release
+    )  # the input reaches the shell as data
     assert "${{ inputs." not in release.replace("WANTED: ${{ inputs.version }}", "")
     assert "github.ref_name" not in release
     assert "TAG: ${{ needs.gates.outputs.tag }}" in release
@@ -228,11 +253,24 @@ def test_releases_only_run_by_hand() -> None:
     assert "cancel-in-progress: ${{ !inputs.release }}" in ci
     # The app store sees the new version only once its images exist: by a pull request
     # opened after the release, which CI refuses while config.yaml names an image that
-    # is not published. The release itself never writes to main and needs no key.
+    # is not published. The release itself never writes to main: the release bot (a
+    # GitHub App) opens that pull request, and GITHUB_TOKEN stays read-only there.
     store = release[release.index("\n  store:\n") :]
     assert "needs: [gates, github-release]" in store and "--set-store" in store
     assert "GITHUB_STEP_SUMMARY" in store and "::warning" in store
     assert "permissions:\n      contents: read" in store
+    assert "uses: actions/create-github-app-token@v3" in store
+    assert "client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}" in store
+    assert "private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}" in store
+    assert (
+        "permission-contents: write\n          permission-pull-requests: write" in store
+    )
+    # The pull request is opened with the App's token: GitHub runs no CI on one that
+    # GITHUB_TOKEN opens, so its required checks would never pass.
+    assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in store
+    assert "token: ${{ steps.app-token.outputs.token || github.token }}" in store
+    assert "continue-on-error: true" in store  # a broken bot falls back to the summary
+    assert "steps.pr.outcome != 'success'" in store
     for gone in ("RELEASE_DEPLOY_KEY", "ssh-key", "HEAD:main"):
         assert gone not in release, gone
     metadata = ci[ci.index("\n  release-metadata:\n") :]
@@ -242,18 +280,28 @@ def test_releases_only_run_by_hand() -> None:
 
 @pytest.mark.parametrize(
     ("typed", "expected"),
-    [("", "v2026.12.0b1"), ("2026.12.0b1", "v2026.12.0b1"), ("v2026.12.0b1", "v2026.12.0b1")],
+    [
+        ("", "v2026.12.0b1"),
+        ("2026.12.0b1", "v2026.12.0b1"),
+        ("v2026.12.0b1", "v2026.12.0b1"),
+    ],
 )
-def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str) -> None:
+def test_the_release_tag_is_read_with_or_without_its_v(
+    typed: str, expected: str
+) -> None:
     """The gate's shell, run as the workflow runs it."""
     import subprocess
 
     release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
     step = release[release.index("      - id: tag") :]
-    script = step[step.index("        run: |\n") + len("        run: |\n") : step.index("      - run: python")]
+    script = step[
+        step.index("        run: |\n") + len("        run: |\n") : step.index(
+            "      - run: python"
+        )
+    ]
     script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
     script = script.replace(
-        "$(python -c 'import json;print(json.load(open(\"custom_components/dashcam_sync/manifest.json\"))[\"version\"])')",
+        '$(python -c \'import json;print(json.load(open("custom_components/dashcam_sync/manifest.json"))["version"])\')',
         "2026.12.0b1",
     )
     out = subprocess.run(
@@ -262,7 +310,9 @@ def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     assert f"tag={expected}" in out.splitlines()
-    assert f"version={expected.removeprefix('v')}" in out.splitlines()  # names the release
+    assert (
+        f"version={expected.removeprefix('v')}" in out.splitlines()
+    )  # names the release
     bad = subprocess.run(
         ["bash", "-c", script],
         env={"WANTED": "2026.12.0b1\nOTHER=1", "GITHUB_OUTPUT": "/dev/null", "GITHUB_ENV": "/dev/null", "PATH": "/usr/bin:/bin"},
@@ -271,7 +321,9 @@ def test_the_release_tag_is_read_with_or_without_its_v(typed: str, expected: str
     assert bad.returncode == 1 and "is not a version" in bad.stdout
 
 
-def _prerelease_step(tmp_path: Path, tag: str, released: list[str] | None) -> subprocess.CompletedProcess[str]:
+def _prerelease_step(
+    tmp_path: Path, tag: str, released: list[str] | None
+) -> subprocess.CompletedProcess[str]:
     """Run the gate that decides whether the GitHub release is a prerelease, as the
     workflow runs it, with a fake ``gh`` that lists ``released`` (None: the lookup fails)."""
     release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
@@ -321,7 +373,9 @@ def test_a_beta_is_a_prerelease_only_once_a_stable_release_exists(
     assert f"prerelease={prerelease}" in run.stdout.splitlines()
 
 
-def test_the_prerelease_gate_stops_when_the_releases_cannot_be_listed(tmp_path: Path) -> None:
+def test_the_prerelease_gate_stops_when_the_releases_cannot_be_listed(
+    tmp_path: Path,
+) -> None:
     """A failed lookup must not publish a beta as a regular release to stable users."""
     run = _prerelease_step(tmp_path, "v2027.1.0b1", None)
     assert run.returncode != 0 and "prerelease=" not in run.stdout
@@ -329,13 +383,15 @@ def test_the_prerelease_gate_stops_when_the_releases_cannot_be_listed(tmp_path: 
 
 def test_the_github_release_takes_the_gates_answer() -> None:
     release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
-    assert "prerelease: ${{ steps.prerelease.outputs.prerelease }}" in release  # gates output
+    assert (
+        "prerelease: ${{ steps.prerelease.outputs.prerelease }}" in release
+    )  # gates output
     assert "prerelease: ${{ needs.gates.outputs.prerelease == 'true' }}" in release
     assert "contains(env.TAG, 'b')" not in release
 
 
 def test_every_release_is_named_the_same_way() -> None:
-    """"Dashcam Sync 2026.11.0b2", not the bare tag GitHub uses when no name is given."""
+    """ "Dashcam Sync 2026.11.0b2", not the bare tag GitHub uses when no name is given."""
     release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
     assert "version: ${{ steps.tag.outputs.version }}" in release  # gates output
     action = release[release.index("softprops/action-gh-release") :]
@@ -343,9 +399,22 @@ def test_every_release_is_named_the_same_way() -> None:
     assert "name: Dashcam Sync ${{ needs.gates.outputs.version }}" in action
 
 
-def _store_step(tmp_path: Path, store: str, tag: str) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Run the release's last step as the workflow runs it, on a copy of main whose
-    config.yaml offers ``store``. Returns the run and the step summary it wrote."""
+def _step_script(name: str) -> str:
+    """The shell of the release's step called ``name``, as the workflow runs it."""
+    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
+    step = release[
+        release.index(f"      - id: {name}\n")
+        if f"      - id: {name}\n" in release
+        else release.index(f"      - name: {name}\n") :
+    ]
+    script = step[step.index("        run: |\n") + len("        run: |\n") :]
+    if "\n      - " in script:
+        script = script[: script.index("\n      - ")]
+    return "\n".join(line.removeprefix("          ") for line in script.splitlines())
+
+
+def _main_checkout(tmp_path: Path, store: str) -> Path:
+    """A clone of main whose config.yaml offers ``store``, with a bare ``origin``."""
     root = tmp_path / "main"
     for rel in (
         "scripts/check_versions.py",
@@ -357,27 +426,78 @@ def _store_step(tmp_path: Path, store: str, tag: str) -> tuple[subprocess.Comple
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text((SCRIPTS.parent / rel).read_text())
     config = root / "app/dashcam_sync/config.yaml"
-    config.write_text(versions.STORE_LINE.sub(f'version: "{store}"', config.read_text(), count=1))
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+    config.write_text(
+        versions.STORE_LINE.sub(f'version: "{store}"', config.read_text(), count=1)
+    )
+    git = [
+        "git",
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "-c",
+        "init.defaultBranch=main",
+    ]
     subprocess.run([*git, "init", "-q"], cwd=root, check=True)
     subprocess.run([*git, "add", "."], cwd=root, check=True)
     subprocess.run([*git, "commit", "-qm", "main"], cwd=root, check=True)
+    origin = tmp_path / "origin.git"
+    subprocess.run([*git, "init", "-q", "--bare", str(origin)], check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", str(origin)], cwd=root, check=True
+    )
+    subprocess.run(
+        ["git", "push", "-q", "origin", "HEAD:refs/heads/main"], cwd=root, check=True
+    )
+    return root
 
-    release = (SCRIPTS.parent / ".github/workflows/release.yml").read_text()
-    step = release[release.index("      - name: What the app store pull request changes") :]
-    script = step[step.index("        run: |\n") + len("        run: |\n") :]
-    script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
-    summary = tmp_path / "summary.md"
+
+def _store_step(
+    tmp_path: Path, store: str, tag: str
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run the release's store job without the release bot, as the workflow runs it:
+    the step that works out the change, then (if it changed something) the step that
+    says how to open the pull request by hand. Returns the run and the summary."""
+    root = _main_checkout(tmp_path, store)
+    summary, outputs, temp = (
+        tmp_path / "summary.md",
+        tmp_path / "outputs",
+        tmp_path / "runner-temp",
+    )
+    temp.mkdir()
+    env = {
+        "TAG": tag,
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "GITHUB_OUTPUT": str(outputs),
+        "RUNNER_TEMP": str(temp),
+        "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
+    }
     run = subprocess.run(
-        ["bash", "-e", "-c", script],
+        ["bash", "-e", "-c", _step_script("change")],
         cwd=root,
-        env={"TAG": tag, "GITHUB_STEP_SUMMARY": str(summary), "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin"},
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if run.returncode == 0 and "changed=true" in outputs.read_text().splitlines():
+        by_hand = subprocess.run(
+            ["bash", "-e", "-c", _step_script("Open the app store pull request by hand")],
+            cwd=root, env=env, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        run = subprocess.CompletedProcess(
+            run.args,
+            by_hand.returncode,
+            run.stdout + by_hand.stdout,
+            run.stderr + by_hand.stderr,
+        )
     return run, summary.read_text() if summary.exists() else ""
 
 
-def test_the_last_release_step_says_what_the_store_pull_request_changes(tmp_path: Path) -> None:
+def test_the_last_release_step_says_what_the_store_pull_request_changes(
+    tmp_path: Path,
+) -> None:
+    """Without the release bot, the summary says how to open the pull request by hand."""
     release = next(iter(set(versions.collect().values())))
     run, summary = _store_step(tmp_path, "2026.1.0", f"v{release}")
     assert run.returncode == 0, run.stdout + run.stderr
@@ -389,19 +509,132 @@ def test_the_last_release_step_says_what_the_store_pull_request_changes(tmp_path
     assert "@V@" not in summary
 
 
-def test_the_last_release_step_is_quiet_when_main_already_offers_it(tmp_path: Path) -> None:
+def test_the_last_release_step_is_quiet_when_main_already_offers_it(
+    tmp_path: Path,
+) -> None:
     release = next(iter(set(versions.collect().values())))
     run, summary = _store_step(tmp_path, release, f"v{release}")
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "::notice::main already offers" in run.stdout and "::warning" not in run.stdout
+    assert (
+        "::notice::main already offers" in run.stdout and "::warning" not in run.stdout
+    )
     assert "nothing more to do" in summary and "Next step" not in summary
 
 
-def test_the_last_release_step_stops_when_main_no_longer_carries_the_release(tmp_path: Path) -> None:
+def test_the_last_release_step_stops_when_main_no_longer_carries_the_release(
+    tmp_path: Path,
+) -> None:
     """main moved back (the bump was reverted) since the release ran."""
     run, summary = _store_step(tmp_path, "2026.1.0", "v2099.1.0")
     assert run.returncode == 1 and "ahead of the release version" in run.stdout
     assert summary == ""
+
+
+def _bot_step(
+    tmp_path: Path, *, open_pr: str = "", auto_merge: bool = True
+) -> tuple[subprocess.CompletedProcess[str], str, Path, str]:
+    """Run the change step, then the release bot's step, as the workflow runs them, with
+    a fake ``gh`` that logs its calls. ``open_pr``: the URL of a pull request already
+    open for the branch (a re-run). Returns the run, the summary, the checkout, the log."""
+    release = next(iter(set(versions.collect().values())))
+    root = _main_checkout(tmp_path, "2026.1.0")
+    bin_dir, log = tmp_path / "bin", tmp_path / "gh.log"
+    bin_dir.mkdir()
+    fake = bin_dir / "gh"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> {log}\n'
+        'case "$1 $2" in\n'
+        '  "api users/"*) echo 4242 ;;\n'
+        f'  "pr list") echo "{open_pr}" ;;\n'
+        '  "pr create") echo https://github.com/o/r/pull/7 ;;\n'
+        f'  "pr merge") exit {0 if auto_merge else 1} ;;\n'
+        "esac\n"
+    )
+    fake.chmod(0o755)
+    summary, outputs, temp = (
+        tmp_path / "summary.md",
+        tmp_path / "outputs",
+        tmp_path / "runner-temp",
+    )
+    temp.mkdir()
+    env = {
+        "TAG": f"v{release}",
+        "BOT": "dashcam-sync-release",
+        "GH_TOKEN": "fake",
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "GITHUB_OUTPUT": str(outputs),
+        "RUNNER_TEMP": str(temp),
+        "PATH": f"{bin_dir}:{Path(sys.executable).parent}:/usr/bin:/bin",
+    }
+    change = subprocess.run(
+        ["bash", "-e", "-c", _step_script("change")], cwd=root, env=env, check=True
+    )
+    assert change.returncode == 0 and "changed=true" in outputs.read_text().splitlines()
+    run = subprocess.run(
+        ["bash", "-e", "-c", _step_script("pr")],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return (
+        run,
+        summary.read_text() if summary.exists() else "",
+        root,
+        log.read_text() if log.exists() else "",
+    )
+
+
+def test_the_release_bot_opens_the_store_pull_request_and_turns_on_auto_merge(
+    tmp_path: Path,
+) -> None:
+    release = next(iter(set(versions.collect().values())))
+    run, summary, _, log = _bot_step(tmp_path)
+    assert run.returncode == 0, run.stdout + run.stderr
+    # The branch holds exactly the config.yaml change, committed as the App's bot user.
+    origin = tmp_path / "origin.git"
+    show = subprocess.run(
+        ["git", "--git-dir", str(origin), "show", "--format=%an <%ae>%n%s", f"store-{release}"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert (
+        "dashcam-sync-release[bot] <4242+dashcam-sync-release[bot]@users.noreply.github.com>"
+        in show
+    )
+    assert f"Offer {release} in the app store" in show
+    assert f'+version: "{release}"' in show and "app/dashcam_sync/config.yaml" in show
+    changed = subprocess.run(
+        ["git", "--git-dir", str(origin), "diff", "--name-only", "main", f"store-{release}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()  # fmt: skip
+    assert changed == ["app/dashcam_sync/config.yaml"]
+    # main itself is never written.
+    assert "HEAD:main" not in _step_script(
+        "pr"
+    ) and "refs/heads/main" not in _step_script("pr")
+    calls = log.splitlines()
+    assert any(
+        c.startswith(f"pr create --base main --head store-{release}") for c in calls
+    )
+    assert "pr merge https://github.com/o/r/pull/7 --auto --squash" in calls
+    assert "::notice::Opened https://github.com/o/r/pull/7" in run.stdout
+    assert "merges by itself once CI is green" in summary
+
+
+def test_a_rerun_reuses_the_open_store_pull_request(tmp_path: Path) -> None:
+    run, _, _, log = _bot_step(tmp_path, open_pr="https://github.com/o/r/pull/5")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not any(c.startswith("pr create") for c in log.splitlines())
+    assert "pr merge https://github.com/o/r/pull/5 --auto --squash" in log.splitlines()
+
+
+def test_the_release_bot_says_so_when_auto_merge_is_off(tmp_path: Path) -> None:
+    run, summary, _, _ = _bot_step(tmp_path, auto_merge=False)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "::warning title=Merge it by hand::" in run.stdout
+    assert "merge it once CI is green" in summary
 
 
 def _fake_ha(tmp_path: Path) -> Path:

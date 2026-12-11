@@ -22,8 +22,10 @@ The Supervisor offers an app update as soon as it sees a new `version` in `confi
    If a job fails, read the run to see which one; the GitHub release is the dividing line.
    - **Before *github-release*:** nothing is offered anywhere. Fix the cause and dispatch again.
    - **From *github-release* on:** the release and its tag exist and HACS has the integration, so a fresh run stops at "is already released". Re-run only the failed jobs: `gh api -X POST repos/adamstoffel/ha-dashcam-sync/actions/runs/<run id>/rerun-failed-jobs`.
-   - **Only the last job failed:** it only writes the summary, so do step 3 by hand.
-3. **App store PR. Required: the release is not finished without it.** Do it once the run is green. The run's last job, *Next step: offer it in the app store*, writes the commands to the run summary:
+   - **Only the last job failed:** the release is out; open the store PR (step 3) by hand.
+3. **App store PR. Required: the release is not finished without it.** The Release run's last job, *Offer it in the app store*, opens it with the release bot (a GitHub App; CONTRIBUTING, "Release bot"): branch `store-<version>`, only the `config.yaml` line, auto-merge on. Check that it opened and merged: `gh api 'repos/adamstoffel/ha-dashcam-sync/pulls?head=adamstoffel:store-<version>&state=all'`. If CI fails on it, fix the cause as for any PR. If auto-merge could not be turned on, the run warns "Merge it by hand": merge it once CI is green, if the user asked for the release.
+
+   If the bot is not set up, or opening the PR failed, the job warns "Not in the app store yet" and writes the commands to the run summary:
    ```sh
    git fetch origin
    git switch -c store-<version> origin/main
@@ -39,8 +41,8 @@ The Supervisor offers an app update as soon as it sees a new `version` in `confi
 
 - `python scripts/check_versions.py`, in CI: the release versions agree, and `config.yaml` is not ahead of them. With a tag, the release version equals it.
 - CI *Versions agree, scripts work* → *The app store offers only published images*: runs `docker buildx imagetools inspect` on every image `check_versions.py --store-images` lists. A `config.yaml` bumped in the version-bump PR therefore fails CI, because its images do not exist yet.
-- The release workflow never writes to `main`, and needs no deploy key, secret or ruleset bypass. Do not add one.
-- `scripts/tests/test_scripts.py` runs the store step's shell as the workflow does. Change the step and its tests together.
+- The release workflow never writes to `main` and needs no ruleset bypass or deploy key. Its only credential is the release bot (variable `RELEASE_APP_CLIENT_ID`, secret `RELEASE_APP_PRIVATE_KEY`), used in the last job only, to open the store PR so that CI runs on it. Without it, the job falls back to the summary.
+- `scripts/tests/test_scripts.py` runs the store job's shell steps as the workflow does (with a fake `gh` for the bot's step). Change the steps and their tests together.
 
 ## HACS and betas
 

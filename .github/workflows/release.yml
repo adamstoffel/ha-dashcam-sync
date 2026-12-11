@@ -186,11 +186,16 @@ jobs:
 
   # The app store offers whatever version config.yaml names on main, and pulls that
   # image right away, so config.yaml moves only once the images and the release exist:
-  # by a pull request opened after this run (CI refuses it while any of its images is
-  # not published). main is protected and this workflow never writes to it; this job
-  # only says what that pull request changes, or that main already offers the version.
+  # by a pull request opened after them (CI refuses it while any of its images is not
+  # published). This workflow never writes to main. With the release bot set up (a
+  # GitHub App: the RELEASE_APP_CLIENT_ID variable and RELEASE_APP_PRIVATE_KEY secret,
+  # CONTRIBUTING "Release bot"), this job opens that pull request and turns on
+  # auto-merge, so it merges once CI is green. It opens it with the App's token, not
+  # GITHUB_TOKEN: GitHub runs no CI on a pull request GITHUB_TOKEN opens, so the
+  # required checks would never pass. Without the bot, or if opening it fails, the run
+  # summary gives the commands to open it by hand.
   store:
-    name: "Next step: offer it in the app store"
+    name: "Offer it in the app store"
     needs: [gates, github-release]
     runs-on: ubuntu-latest
     permissions:
@@ -198,27 +203,74 @@ jobs:
     env:
       TAG: ${{ needs.gates.outputs.tag }}
     steps:
+      - id: app-token
+        name: The release bot's token
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        continue-on-error: true # without it, the summary says how to open the pull request
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - uses: actions/checkout@v7
         with:
           ref: main # the newest main: the pull request starts there
+          token: ${{ steps.app-token.outputs.token || github.token }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: What the app store pull request changes
+      - id: change
+        name: What the app store pull request changes
         run: |
           v="${TAG#v}"
           python scripts/check_versions.py --set-store "$TAG"
           if git diff --quiet; then
             echo "::notice::main already offers $v or newer in the app store."
             echo "main already offers $v or newer in the app store: nothing more to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          git diff > "$RUNNER_TEMP/store.diff"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - id: pr
+        name: Open the app store pull request
+        if: steps.change.outputs.changed == 'true' && steps.app-token.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BOT: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          v="${TAG#v}"
+          branch="store-$v"
+          id="$(gh api "users/${BOT}%5Bbot%5D" --jq .id)"
+          git config user.name "${BOT}[bot]"
+          git config user.email "${id}+${BOT}[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -qam "Offer $v in the app store"
+          # The branch is this job's own: a re-run replaces what an earlier run pushed.
+          git push --force origin "HEAD:refs/heads/$branch"
+          url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          if [ -z "$url" ]; then
+            url="$(gh pr create --base main --head "$branch" --title "Offer $v in the app store" \
+              --body "Sets \`version\` in \`app/dashcam_sync/config.yaml\` to $v, now that the Release run has published its images and the GitHub release. Home Assistant offers the app update once this merges. Opened by the Release workflow; it merges by itself once CI is green.")"
+          fi
+          if gh pr merge "$url" --auto --squash; then
+            echo "::notice::Opened $url; it merges once CI is green."
+            echo "Opened $url to offer $v in the app store; it merges by itself once CI is green. The release is finished when it has merged." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Merge it by hand::Opened $url, but could not turn on auto-merge (is Allow auto-merge on?). Merge it once CI is green."
+            echo "Opened $url to offer $v in the app store. Auto-merge could not be turned on: merge it once CI is green." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Open the app store pull request by hand
+        if: ${{ !cancelled() && steps.change.outputs.changed == 'true' && steps.pr.outcome != 'success' }}
+        run: |
+          v="${TAG#v}"
           echo "::warning title=Not in the app store yet::$v is released, but Home Assistant does not offer the app update until a pull request sets config.yaml to $v. See this run's summary."
           {
             sed "s/@V@/$v/g" <<'EOF'
           ## Next step: offer @V@ in the app store
 
-          The images and the GitHub release are published, so HACS has the integration. Home Assistant offers the **app** update only once `version` in `app/dashcam_sync/config.yaml` on `main` says @V@. Until then, anyone who updates the integration gets a repair saying the app is a different release. From a clone of the repository:
+          The images and the GitHub release are published, so HACS has the integration. Home Assistant offers the **app** update only once `version` in `app/dashcam_sync/config.yaml` on `main` says @V@. Until then, anyone who updates the integration gets a repair saying the app is a different release. This run did not open that pull request (the release bot is not set up, or opening it failed: see above). From a clone of the repository:
 
           ```sh
           git fetch origin
@@ -231,6 +283,6 @@ jobs:
           Open a pull request from `store-@V@` and merge it once CI is green (CI checks that the images exist). The change:
           EOF
             printf '\n```diff\n'
-            git diff
+            cat "$RUNNER_TEMP/store.diff"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
