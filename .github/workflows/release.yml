@@ -188,8 +188,8 @@ jobs:
   # image right away, so config.yaml moves only once the images and the release exist:
   # by a pull request opened after them (CI refuses it while any of its images is not
   # published). This workflow never writes to main. With the release bot set up (a
-  # GitHub App: the RELEASE_APP_CLIENT_ID variable and RELEASE_APP_PRIVATE_KEY secret,
-  # CONTRIBUTING "Release bot"), this job opens that pull request and turns on
+  # GitHub App: its Client ID as RELEASE_CLIENT_ID, a variable or a secret, and its key
+  # as the RELEASE_APP_PRIVATE_KEY secret; CONTRIBUTING "Release bot"), this job opens that pull request and turns on
   # auto-merge, so it merges once CI is green. It opens it with the App's token, not
   # GITHUB_TOKEN: GitHub runs no CI on a pull request GITHUB_TOKEN opens, so the
   # required checks would never pass. Without the bot, or if opening it fails, the run
@@ -202,14 +202,17 @@ jobs:
       contents: read
     env:
       TAG: ${{ needs.gates.outputs.tag }}
+      # A step's if: cannot read secrets, so the Client ID (not itself a secret, but
+      # often saved as one) comes through the job's env.
+      RELEASE_CLIENT_ID: ${{ vars.RELEASE_CLIENT_ID || secrets.RELEASE_CLIENT_ID }}
     steps:
       - id: app-token
         name: The release bot's token
-        if: vars.RELEASE_APP_CLIENT_ID != ''
+        if: env.RELEASE_CLIENT_ID != ''
         continue-on-error: true # without it, the summary says how to open the pull request
         uses: actions/create-github-app-token@v3
         with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          client-id: ${{ env.RELEASE_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write

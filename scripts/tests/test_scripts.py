@@ -260,7 +260,9 @@ def test_releases_only_run_by_hand() -> None:
     assert "GITHUB_STEP_SUMMARY" in store and "::warning" in store
     assert "permissions:\n      contents: read" in store
     assert "uses: actions/create-github-app-token@v3" in store
-    assert "client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}" in store
+    assert "RELEASE_CLIENT_ID: ${{ vars.RELEASE_CLIENT_ID || secrets.RELEASE_CLIENT_ID }}" in store
+    assert "if: env.RELEASE_CLIENT_ID != ''" in store  # a step's if: cannot read secrets
+    assert "client-id: ${{ env.RELEASE_CLIENT_ID }}" in store
     assert "private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}" in store
     assert (
         "permission-contents: write\n          permission-pull-requests: write" in store

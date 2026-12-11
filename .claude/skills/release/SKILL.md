@@ -41,7 +41,7 @@ The Supervisor offers an app update as soon as it sees a new `version` in `confi
 
 - `python scripts/check_versions.py`, in CI: the release versions agree, and `config.yaml` is not ahead of them. With a tag, the release version equals it.
 - CI *Versions agree, scripts work* → *The app store offers only published images*: runs `docker buildx imagetools inspect` on every image `check_versions.py --store-images` lists. A `config.yaml` bumped in the version-bump PR therefore fails CI, because its images do not exist yet.
-- The release workflow never writes to `main` and needs no ruleset bypass or deploy key. Its only credential is the release bot (variable `RELEASE_APP_CLIENT_ID`, secret `RELEASE_APP_PRIVATE_KEY`), used in the last job only, to open the store PR so that CI runs on it. Without it, the job falls back to the summary.
+- The release workflow never writes to `main` and needs no ruleset bypass or deploy key. Its only credential is the release bot (`RELEASE_CLIENT_ID`, a variable or secret, and the secret `RELEASE_APP_PRIVATE_KEY`), used in the last job only, to open the store PR so that CI runs on it. Without it, the job falls back to the summary.
 - `scripts/tests/test_scripts.py` runs the store job's shell steps as the workflow does (with a fake `gh` for the bot's step). Change the steps and their tests together.
 
 ## HACS and betas

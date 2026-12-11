@@ -74,7 +74,7 @@ It copies the app into the local apps folder (built on that machine) and the int
   1. Settings › Developer settings › GitHub Apps › **New GitHub App**. Any name; the repository URL as homepage; untick Webhook *Active*. Repository permissions: **Contents** and **Pull requests**, read and write. Install it *Only on this account*.
   2. On the App's page, note its **Client ID**, and under *Private keys* generate one (a `.pem` file downloads).
   3. *Install App* › this account › *Only select repositories* › this repository.
-  4. In this repository's Settings › Secrets and variables › Actions: a **variable** `RELEASE_APP_CLIENT_ID` (the Client ID) and a **secret** `RELEASE_APP_PRIVATE_KEY` (the whole `.pem` file). Then delete the downloaded file.
+  4. In this repository's Settings › Secrets and variables › Actions: `RELEASE_CLIENT_ID` (the Client ID; a variable or a secret) and a **secret** `RELEASE_APP_PRIVATE_KEY` (the whole `.pem` file). Then delete the downloaded file.
   5. Settings › General: tick **Allow auto-merge**.
 
   Each run trades the key for an installation token limited to this repository, Contents and Pull requests, which expires within the hour and is revoked when the job ends. If the ruleset ever requires an approving review, auto-merge waits for one. To replace the key, generate a new one, update the secret, and delete the old key on the App's page.
