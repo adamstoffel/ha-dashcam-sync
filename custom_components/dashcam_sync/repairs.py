@@ -1,4 +1,4 @@
-"""Fix flows for repair issues that can be fixed with one confirmation."""
+"""Fix flows for repair issues: run the fix, or ignore the issue."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any
 import probatio as vol  # Home Assistant's validation engine since 2026.10
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 from .api import DashcamSyncError
 from .const import DOMAIN
@@ -14,29 +15,53 @@ from .wifi import WifiUnavailable, async_disconnect
 
 
 class DashcamSyncFixFlow(RepairsFlow):
-    """One confirm step, then the matching action."""
+    """A menu: run the fix, or ignore the issue. A fix that fails can be retried."""
 
     def __init__(self, data: dict[str, Any]) -> None:
         self._data = data
 
+    def _placeholders(self) -> dict[str, str]:
+        """The issue's own placeholders, so the dialog names the camera as its title does."""
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id)
+        values = dict((issue.translation_placeholders if issue else None) or {})
+        if "camera" not in values:  # the issue is gone: look the name up afresh
+            camera = self._data.get("camera")
+            entry = self.hass.config_entries.async_get_entry(self._data.get("entry_id") or "")
+            runtime = getattr(entry, "runtime_data", None)
+            values["camera"] = (
+                runtime.coordinator.camera_name(camera)
+                if camera and runtime is not None
+                else camera or "Dashcam Sync"
+            )
+        return values
+
     async def async_step_init(self, user_input: dict[str, str] | None = None) -> RepairsFlowResult:
-        return await self.async_step_confirm()
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["confirm", "ignore"],
+            description_placeholders=self._placeholders(),
+        )
 
     async def async_step_confirm(
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            error = await self._async_fix()
-            if error is None:
-                return self.async_create_entry(data={})
-            errors["base"] = error
+        """Run the fix: chosen from the menu, or submitted again after it failed."""
+        error = await self._async_fix()
+        if error is None:
+            return self.async_create_entry(data={})
         return self.async_show_form(
             step_id="confirm",
             data_schema=vol.Schema({}),
-            errors=errors,
-            description_placeholders={"camera": self._data.get("camera") or "Dashcam Sync"},
+            errors={"base": error},
+            description_placeholders=self._placeholders(),
         )
+
+    async def async_step_ignore(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Hide the issue. It stays hidden while the app reports it; a new occurrence shows."""
+        ir.async_ignore_issue(self.hass, DOMAIN, self.issue_id, True)
+        return self.async_abort(reason="issue_ignored")
 
     async def _async_fix(self) -> str | None:
         entry = self.hass.config_entries.async_get_entry(self._data["entry_id"])

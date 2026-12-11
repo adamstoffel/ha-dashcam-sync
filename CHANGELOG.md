@@ -2,6 +2,11 @@
 
 All notable changes to the integration and the app. Both are released together with the same CalVer version (`YYYY.M.patch`).
 
+## Unreleased
+
+- Repairs named a camera by its id ("Submit to tell polestar_2_dashcam to go back to recording"). They now use its name: the name you gave its device in Home Assistant, else the camera's own name. So does the integration's **Join {camera}'s Wi-Fi** step.
+- A repair with a fix (playback mode, network overlap, default route, low storage) can now be ignored: it opens to a choice of the fix or **Ignore**, as Home Assistant's own integrations do. Choosing the fix runs it at once; if it fails, the dialog says why and offers to try again. An ignored repair stays hidden while the app reports it, and shows again if the problem comes back after it cleared.
+
 ## 2026.12.0b2
 
 - Fixed: with **Events first**, an interrupted normal clip was usually never finished: by the next visit the camera had recorded on and the clip was outside the recent window, so its partial file stayed on disk. A partly downloaded clip is now fetched ahead of the recent window.

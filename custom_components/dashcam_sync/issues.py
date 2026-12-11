@@ -19,8 +19,8 @@ ERRORS = {
 FIXABLE = {"camera_playback_mode", "subnet_overlap", "default_route_changed", "storage_low"}
 
 
-def _placeholders(issue: dict[str, Any], hub_name: str) -> dict[str, str]:
-    values: dict[str, str] = {"camera": issue.get("camera") or hub_name}
+def _placeholders(issue: dict[str, Any], camera_name: str) -> dict[str, str]:
+    values: dict[str, str] = {"camera": camera_name}
     for key, value in (issue.get("placeholders") or {}).items():
         if isinstance(value, list):
             values[key] = ", ".join(str(v) for v in value)
@@ -52,6 +52,9 @@ class IssueSync:
             ir.async_delete_issue(self.hass, DOMAIN, stale)
         for iid, issue in wanted.items():
             key = issue["key"]
+            camera = issue.get("camera")
+            # The issue keeps the id (the fix acts on it); people read the camera's name.
+            name = coordinator.camera_name(camera) if camera else "Dashcam Sync"
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
@@ -60,8 +63,8 @@ class IssueSync:
                 is_persistent=False,
                 severity=ir.IssueSeverity.ERROR if key in ERRORS else ir.IssueSeverity.WARNING,
                 translation_key=key,
-                translation_placeholders=_placeholders(issue, "Dashcam Sync"),
-                data={"entry_id": self.entry.entry_id, "key": key, "camera": issue.get("camera")},
+                translation_placeholders=_placeholders(issue, name),
+                data={"entry_id": self.entry.entry_id, "key": key, "camera": camera},
             )
         self._active = set(wanted)
 

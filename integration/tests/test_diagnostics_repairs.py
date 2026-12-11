@@ -171,14 +171,19 @@ async def test_own_issues_are_cleared_when_fixed(
 async def run_flow(
     hass: HomeAssistant, loaded: MockConfigEntry, key: str, camera: str | None
 ) -> dict:
+    """Open the fix flow and pick the fix from its menu (the other choice is Ignore)."""
     flow = await async_create_fix_flow(
         hass, f"{key}_{camera}", {"entry_id": loaded.entry_id, "key": key, "camera": camera}
     )
     flow.hass = hass
     flow.handler = DOMAIN
+    flow.issue_id = f"{key}_{camera}"
     result = await flow.async_step_init()
-    assert result["type"] is FlowResultType.FORM and result["step_id"] == "confirm"
-    return await flow.async_step_confirm({})
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["confirm", "ignore"]
+    result = await flow.async_step_confirm()
+    if result["type"] is FlowResultType.FORM:  # the fix failed: retrying is a submit away
+        assert result["step_id"] == "confirm" and result["errors"]
+    return result
 
 
 async def test_fix_restore(hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi) -> None:
@@ -235,6 +240,7 @@ async def test_fix_failures(
     flow = DashcamSyncFixFlow({"entry_id": "missing", "key": "storage_low"})
     flow.hass = hass
     flow.handler = DOMAIN
+    flow.issue_id = "storage_low_hub"
     result = await flow.async_step_confirm({})
     assert result["errors"] == {"base": "app_unavailable"}
 
@@ -257,8 +263,10 @@ async def test_fix_flow_through_the_repairs_api(
     )
     assert resp.status == 200
     flow = await resp.json()
-    assert flow["step_id"] == "confirm"
-    resp = await client.post(f"/api/repairs/issues/fix/{flow['flow_id']}")
+    assert flow["type"] == "menu" and flow["menu_options"] == ["confirm", "ignore"]
+    resp = await client.post(
+        f"/api/repairs/issues/fix/{flow['flow_id']}", json={"next_step_id": "confirm"}
+    )
     assert (await resp.json())["type"] == "create_entry"
     assert fake_api.calls_named("restore")
     _ = pytest
@@ -292,3 +300,89 @@ async def test_the_release_check_follows_an_app_restart(
     issue = registry.async_get_issue(DOMAIN, "release_mismatch")
     assert issue is not None
     assert issue.translation_placeholders["app_release"] == "older than 2026.11.0b2"
+
+
+# ------------------------------------------------------------------- names and ignoring
+
+
+async def test_repairs_name_the_camera_not_its_id(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    """Titles and fix dialogs say "Family car", never the id "family_car"."""
+    registry = ir.async_get(hass)
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": ISSUES}})
+    await hass.async_block_till_done()
+    for key in ("camera_playback_mode", "subnet_overlap", "unsupported_camera"):
+        issue = registry.async_get_issue(DOMAIN, f"{key}_family_car")
+        assert issue.translation_placeholders["camera"] == "Family car", key
+        assert issue.data["camera"] == "family_car"  # the fix still acts on the id
+    assert (
+        registry.async_get_issue(DOMAIN, "storage_low_hub").translation_placeholders["camera"]
+        == "Dashcam Sync"
+    )
+
+    flow = await async_create_fix_flow(hass, "camera_playback_mode_family_car",
+                                       registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car").data)  # fmt: skip
+    flow.hass, flow.handler, flow.issue_id = hass, DOMAIN, "camera_playback_mode_family_car"
+    menu = await flow.async_step_init()
+    assert menu["description_placeholders"]["camera"] == "Family car"
+    fake_api.error = DashcamSyncConnectionError("down")
+    retry = await flow.async_step_confirm()
+    assert retry["description_placeholders"]["camera"] == "Family car"
+
+
+async def test_repairs_use_the_name_given_to_the_device(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    from homeassistant.helpers import device_registry as dr
+
+    devices = dr.async_get(hass)
+    device = devices.async_get_device_by_identifier((DOMAIN, "family_car"), loaded.entry_id)
+    assert device is not None
+    devices.async_update_device(device.id, name_by_user="Polestar 2 dashcam")
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": ISSUES[:1]}})
+    await hass.async_block_till_done()
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, "camera_playback_mode_family_car")
+    assert issue.translation_placeholders["camera"] == "Polestar 2 dashcam"
+
+
+async def test_an_unknown_camera_falls_back_to_its_id(
+    hass: HomeAssistant, loaded: MockConfigEntry, fake_api: FakeApi
+) -> None:
+    gone = [{"key": "unsupported_camera", "camera": "old_cam", "placeholders": {}}]
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": gone}})
+    await hass.async_block_till_done()
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, "unsupported_camera_old_cam")
+    assert issue.translation_placeholders["camera"] == "old_cam"
+
+
+async def test_a_fixable_repair_can_be_ignored(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    fake_api: FakeApi,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Ignore stays ignored while the app keeps reporting the issue, and nothing is sent."""
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "repairs", {})
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": ISSUES[:1]}})
+    await hass.async_block_till_done()
+    client = await hass_client()
+    resp = await client.post(
+        "/api/repairs/issues/fix",
+        json={"handler": DOMAIN, "issue_id": "camera_playback_mode_family_car"},
+    )
+    flow = await resp.json()
+    resp = await client.post(
+        f"/api/repairs/issues/fix/{flow['flow_id']}", json={"next_step_id": "ignore"}
+    )
+    result = await resp.json()
+    assert result["type"] == "abort" and result["reason"] == "issue_ignored"
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car").dismissed_version
+    assert not fake_api.calls_named("restore")
+
+    fake_api.push({"type": "snapshot", **{**fake_api.status, "issues": ISSUES[:1]}})
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, "camera_playback_mode_family_car").dismissed_version

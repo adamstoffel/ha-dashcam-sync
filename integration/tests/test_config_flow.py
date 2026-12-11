@@ -262,6 +262,7 @@ async def test_wifi_applies_the_profile(
         placeholders = result["description_placeholders"]
         assert placeholders["ssid"] == "CAMWIFI" and placeholders["address"] == "192.168.200.254"
         assert placeholders["prefix"] == "24" and placeholders["subnet"] == "192.168.200.0/24"
+        assert placeholders["camera"] == "Family car"  # its name, not the id family_car
         result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     profile = apply.call_args.args[1]

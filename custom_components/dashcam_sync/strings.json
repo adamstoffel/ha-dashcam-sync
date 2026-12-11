@@ -283,14 +283,25 @@
       "title": "Camera {camera} paused: its network overlaps yours",
       "fix_flow": {
         "step": {
+          "init": {
+            "title": "{camera} paused: its network overlaps yours",
+            "description": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own, so {camera} stays paused, and Home Assistant leaves its Wi-Fi while the overlap lasts.\n\nChange the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings) to one Home Assistant and your other cameras do not use, for example 192.168.200.0/24. Then set the camera's IP and subnet in the Dashcam Sync panel to match, and check again.",
+            "menu_options": {
+              "confirm": "Check the camera's network again",
+              "ignore": "Ignore"
+            }
+          },
           "confirm": {
             "title": "Check the camera's network again",
-            "description": "The camera's network {subnet} overlaps {conflicts}. Dashcam Sync only supports a camera on a network of its own, so {camera} stays paused, and Home Assistant leaves its Wi-Fi while the overlap lasts.\n\nChange the camera's Wi-Fi network (its IP address or subnet, in the camera's app or settings) to one Home Assistant and your other cameras do not use, for example 192.168.200.0/24. Then set the camera's IP and subnet in the Dashcam Sync panel to match, and press submit to check again."
+            "description": "The camera's network {subnet} still overlaps {conflicts}, or the check could not run. Change the camera's network and its IP and subnet in the Dashcam Sync panel, then submit to check again."
           }
         },
         "error": {
           "still_blocked": "The camera's network still overlaps a network Home Assistant is on.",
           "app_unavailable": "The Dashcam Sync app did not answer."
+        },
+        "abort": {
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
         }
       }
     },
@@ -298,14 +309,25 @@
       "title": "Wi-Fi disconnected: default route moved",
       "fix_flow": {
         "step": {
+          "init": {
+            "title": "Wi-Fi disconnected: default route moved",
+            "description": "After joining {camera}'s Wi-Fi the default route moved away from the wired interface. The integration disconnects the Wi-Fi profile; if this issue stays, disconnect it now or remove the profile under Settings > System > Network.",
+            "menu_options": {
+              "confirm": "Disconnect the Wi-Fi now",
+              "ignore": "Ignore"
+            }
+          },
           "confirm": {
             "title": "Disconnect the Wi-Fi",
-            "description": "The default route moved away from the wired interface while connected to {camera}. The integration disconnects the Wi-Fi profile; if this issue stays, remove the profile under Settings > System > Network.\n\nAfter joining {camera}'s Wi-Fi the default route is no longer on the wired interface. Submit to disconnect the Wi-Fi profile now."
+            "description": "Could not disconnect {camera}'s Wi-Fi. Submit to try again, or remove the profile under Settings > System > Network."
           }
         },
         "error": {
           "wifi_unavailable": "Home Assistant could not change the Wi-Fi. Remove the profile under Settings > System > Network.",
           "app_unavailable": "The Dashcam Sync app did not answer."
+        },
+        "abort": {
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
         }
       }
     },
@@ -313,13 +335,24 @@
       "title": "{camera} may be stuck in playback mode",
       "fix_flow": {
         "step": {
+          "init": {
+            "title": "{camera} may be stuck in playback mode",
+            "description": "The camera was left in playback mode and may not be recording. The app restores recording on every contact; you can also tell {camera} to go back to recording now, which works once it is in range.\n\nIf {camera} is recording, ignore this.",
+            "menu_options": {
+              "confirm": "Restore recording now",
+              "ignore": "Ignore"
+            }
+          },
           "confirm": {
             "title": "Restore recording",
-            "description": "The camera was left in playback mode and is not recording. Restore recording as soon as it is in range; the app also retries on every contact.\n\nSubmit to tell {camera} to go back to recording."
+            "description": "Could not restore recording on {camera}. Submit to try again once it is in range."
           }
         },
         "error": {
           "app_unavailable": "The Dashcam Sync app did not answer or the camera is out of range."
+        },
+        "abort": {
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
         }
       }
     },
@@ -339,13 +372,24 @@
       "title": "Storage below the minimum free space",
       "fix_flow": {
         "step": {
+          "init": {
+            "title": "Storage below the minimum free space",
+            "description": "{target} has {free_percent}% free, below the configured minimum. Clips are not written until space recovers.",
+            "menu_options": {
+              "confirm": "Run the retention rules now",
+              "ignore": "Ignore"
+            }
+          },
           "confirm": {
             "title": "Run retention now",
-            "description": "{target} is at {free_percent}% free, below the configured minimum. Clips are not written until space recovers.\n\n{target} has {free_percent}% free. Submit to run the retention rules now."
+            "description": "Retention could not run. Submit to try again."
           }
         },
         "error": {
           "app_unavailable": "The Dashcam Sync app did not answer."
+        },
+        "abort": {
+          "issue_ignored": "Issue ignored. It shows again if the problem comes back after it clears."
         }
       }
     },

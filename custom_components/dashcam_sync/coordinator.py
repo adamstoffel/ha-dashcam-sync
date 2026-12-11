@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
@@ -323,6 +324,20 @@ class DashcamSyncCoordinator(DataUpdateCoordinator[Payload]):
         if self.data is None:
             return None
         return self.data.get("cameras", {}).get(camera_id)  # type: ignore[no-any-return]
+
+    def camera_name(self, camera_id: str) -> str:
+        """The name people see for a camera: their name for its device, else the camera's own.
+
+        The id (``polestar_2_dashcam``) is only a last resort, for a camera the app no
+        longer reports and that never had a device.
+        """
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, camera_id), self.config_entry.entry_id
+        )
+        if device is not None and device.name_by_user:
+            return device.name_by_user
+        status = self.camera(camera_id) or {}
+        return str(status.get("name") or (device.name if device else None) or camera_id)
 
     @property
     def hub(self) -> Payload:

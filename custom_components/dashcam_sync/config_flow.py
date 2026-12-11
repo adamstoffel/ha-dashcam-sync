@@ -306,7 +306,8 @@ class DashcamSyncOptionsFlow(OptionsFlow):
             return self.async_abort(reason="app_outdated")
         except (DashcamSyncError, KeyError, ValueError):
             return self.async_abort(reason="app_unavailable")
-        placeholders = {**profile.as_placeholders(), "camera": self._camera,
+        name = self._entry.runtime_data.coordinator.camera_name(self._camera)
+        placeholders = {**profile.as_placeholders(), "camera": name,
                         "conflicts": ", ".join(report.get("conflicts") or []) or "-"}  # fmt: skip
         if report.get("blocked"):
             # A camera network that overlaps one Home Assistant is on is not supported.
