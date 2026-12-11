@@ -88,6 +88,8 @@ The integration is `local_push`. The app pushes every change over a WebSocket (`
 
 No Wi-Fi adapter; a camera network that overlaps the home network (with a re-check fix); camera possibly left in playback mode (fix: restore); default route moved (fix: disconnect the Wi-Fi); network storage offline for over an hour; storage below the minimum free space (fix: purge); unsupported camera; app and integration API mismatch; Home Assistant announcing itself on the Wi-Fi adapter.
 
+Repairs name a camera as Home Assistant does: the name you gave its device, else the camera's own name. A repair with a fix opens to a choice of the fix or **Ignore**. An ignored repair stays hidden while the problem lasts, including across a reload of the integration (saving its options reloads it), and shows again if the problem comes back after it cleared. Disabling or removing the integration clears its repairs.
+
 ## Known limitations
 
 - Hotspot transfers are slow and most mirror-powered cameras turn off with the car: event clips are the realistic goal.

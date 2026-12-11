@@ -36,7 +36,7 @@ from .const import (
     MIN_API_VERSION,
 )
 from .coordinator import DashcamSyncConfigEntry, DashcamSyncCoordinator, DashcamSyncRuntimeData
-from .issues import IssueSync
+from .issues import IssueSync, async_clear_entry_issues, async_clear_when_disabled
 from .services import async_setup_services
 from .views import ClipFileView, ClipThumbView
 from .wifi import (
@@ -74,6 +74,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> bool:
+    async_clear_when_disabled(hass, entry)  # first: a setup that fails must not skip it
     integration_version = str((await async_get_integration(hass, DOMAIN)).version or "")
     api = DashcamSyncApi(
         async_get_clientsession(hass),
@@ -107,7 +108,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) 
     entry.runtime_data.hub_device_id = hub_device.id
 
     issues = IssueSync(hass, entry)
-    entry.runtime_data.cleanups.append(issues.async_clear)
+    entry.runtime_data.cleanups.append(issues.async_unload)
     app_api = int(info.get("api_version", 0))
     issues.async_set_own(
         ISSUE_API_MISMATCH,
@@ -232,6 +233,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry)
         for cleanup in entry.runtime_data.cleanups:
             cleanup()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: DashcamSyncConfigEntry) -> None:
+    """Removed: its repairs go too (a reload keeps them, so Ignore is not forgotten)."""
+    async_clear_entry_issues(hass, entry.entry_id)
 
 
 async def async_remove_config_entry_device(

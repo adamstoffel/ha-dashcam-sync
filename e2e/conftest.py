@@ -87,9 +87,7 @@ async def daemon(tmp_path: Path, camera: FakeCamera) -> AsyncIterator[Daemon]:
 
 
 @pytest.fixture
-async def stack(
-    hass: HomeAssistant, daemon: Daemon, camera: FakeCamera, tmp_path: Path
-) -> Stack:
+async def stack(hass: HomeAssistant, daemon: Daemon, camera: FakeCamera, tmp_path: Path) -> Stack:
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Dashcam Sync",
