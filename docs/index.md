@@ -1,9 +1,57 @@
 # Dashcam Sync documentation
 
+Dashcam Sync pulls the clips off a Wi-Fi dashcam into Home Assistant whenever the car is in range. No phone app, no cloud: event clips first, and the camera is always put back into recording.
+
+<img src="images/clips.png" alt="The Dashcam Sync panel listing synced dashcam clips with thumbnails" width="720">
+
+- [What it does](#what-it-does)
+- [Two pieces: the app and the integration](#two-pieces-the-app-and-the-integration)
+- [What you need](#what-you-need)
+- [Honest expectations](#honest-expectations)
 - [Install walkthrough](#install-walkthrough)
-- [Supported cameras](supported-cameras.md)
-- [Capturing a device profile](device-profile.md)
-- [Writing a driver](writing-a-driver.md)
+- [Supported cameras](supported-cameras.md) · [Integration reference](integration.md) · [Troubleshooting](troubleshooting.md)
+- [Capturing a device profile](device-profile.md) · [Writing a driver](writing-a-driver.md) · [The app's API](api.md)
+
+## What it does
+
+Most dashcams keep their footage on an SD card that you can only reach through the maker's phone app. Dashcam Sync does that job from Home Assistant instead:
+
+- **It finds the camera when the car arrives.** It watches for the camera every 15 seconds, and every 3 seconds for a few minutes after a hint such as your car's device tracker coming home.
+- **It fetches what matters first.** Event clips (a bump or a button press), then parking clips, then the most recent normal driving. Hotspot links are slow, so the order decides what you actually get.
+- **Downloads survive a dropped link.** A transfer that stops when the car drives off resumes where it left off next time. Every file is checked against the camera's listing and hashed before it is kept.
+- **The camera goes back to recording.** Cameras stop recording while files are copied off them. Dashcam Sync switches recording back on after every session, and after an error, a crash or a power cut, before it does anything else.
+- **Clips land where you keep media.** Under `/media/dashcam_sync`, on a NAS share, or both, converted to `.mp4` with a thumbnail. Retention rules delete old normal clips first and keep event clips longest.
+- **Home Assistant sees all of it.** A device per camera, sensors for its state and queue, an event for each new clip (for notifications and automations), a live view, and the clips in **Media**.
+
+<img src="images/overview.png" alt="The Overview page showing each camera's state, speed and queue" width="720">
+
+## Two pieces: the app and the integration
+
+Dashcam Sync is two parts, released together from one repository, because Home Assistant installs them in different places:
+
+| Piece | What it does | Where it comes from |
+| --- | --- | --- |
+| **The app** (formerly called an add-on) | Does the camera work: finds the camera, detects its type, downloads, verifies and converts clips, restores recording, stores and expires clips. It has its own sidebar panel for adding cameras, settings, clips and logs. | **Settings › Apps**, after adding this repository as an app repository. |
+| **The integration** | Brings the app into Home Assistant: devices, entities, the clip library in Media, a live camera, actions, repairs and diagnostics. It also asks Home Assistant to join a hotspot camera's Wi-Fi. | **Settings › Marketplace**, after adding this repository as a custom repository of type *Integration*. |
+
+You need both. The integration finds the app by itself once both are installed.
+
+The app is built to ask Home Assistant for as little as possible: it does not use the host network, has no extra privileges, runs under its own AppArmor profile and serves its panel through ingress. Changing the Wi-Fi is left to Home Assistant itself.
+
+## What you need
+
+- **Home Assistant OS** (or a Supervised install) with **Home Assistant 2026.11** or newer. Container and Core installs cannot run apps.
+- **A camera that offers its files over Wi-Fi**: see [Supported cameras](supported-cameras.md). Cameras with a Novatek chip, the Viidure `/app` API, or a plain web listing of their files are supported today.
+- **A way to reach the camera:**
+  - A camera that runs its **own hotspot** needs a Wi-Fi adapter on the Home Assistant machine, with range to where the car parks. Home Assistant joins the camera's network on that adapter while your home network stays on Ethernet.
+  - A camera that **joins your home Wi-Fi** needs nothing extra.
+
+## Honest expectations
+
+- Hotspot transfers are slow, often under 1 MB/s. Event clips are the realistic goal; a full day of driving rarely finishes.
+- Most cameras powered from a mirror or a cigarette lighter turn off with the car. They are reachable while the car is on, or while it is parked within the adapter's range.
+- Recordings show other people and licence plates. Everything stays on your hardware: no cloud, no telemetry.
+- It is in beta. One camera model has been tested on real hardware; see the [README](https://github.com/adamstoffel/ha-dashcam-sync#what-has-and-has-not-been-verified) for what has and has not been verified.
 
 ## Install walkthrough
 
@@ -11,7 +59,7 @@ You need two My Home Assistant links: one to add the app repository, one to inst
 
 1. **Add the app repository.** Open <https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fadamstoffel%2Fha-dashcam-sync> and confirm, or add the URL under **Settings › Apps › App store › Repositories**.
 2. **Install and start the app.** Open **Dashcam Sync** in the store, install it and start it. It appears in the sidebar.
-3. **Install the integration.** Open <https://my.home-assistant.io/redirect/hacs_repository/?owner=adamstoffel&repository=ha-dashcam-sync&category=integration>, or in HACS add `https://github.com/adamstoffel/ha-dashcam-sync` as a custom repository of type *Integration* (it is not in the default list yet). Download **Dashcam Sync** and restart Home Assistant. Until the first stable release, each beta is published as a regular release, so HACS offers it as is; if HACS offers a version named like a commit instead, see [Troubleshooting](troubleshooting.md).
+3. **Install the integration.** Open <https://my.home-assistant.io/redirect/marketplace_repository/?owner=adamstoffel&repository=ha-dashcam-sync&category=integration>, or under **Settings › Marketplace** add `https://github.com/adamstoffel/ha-dashcam-sync` as a custom repository of type *Integration* (it is not in the Marketplace catalog yet). Download **Dashcam Sync** and restart Home Assistant. Until the first stable release, each beta is published as a regular release, so the Marketplace offers it as is; if it offers a version named like a commit instead, see [Troubleshooting](troubleshooting.md).
 4. **Confirm discovery.** Under **Settings › Devices & services**, accept **Dashcam Sync discovered**. If nothing is discovered, add the integration manually with host `local-dashcam-sync`, port `8100` and a token you choose: set **Integration token** (32+ characters) on the app's Configuration tab and restart the app. See the app's documentation.
 5. **Add your camera.** Open **Dashcam Sync** from the sidebar › **Cameras › Add camera**. Choose **Camera hotspot** (the camera runs its own Wi-Fi) or **Local network**. For a hotspot, pick the Wi-Fi interface, press **Scan** to choose the camera's network, enter its password and the camera's IP; for the local network, enter the camera's address and press **Test**. Name it and press **Save and connect**.
 

@@ -1,7 +1,7 @@
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-# The integration lives at the repository root (where HACS installs it from).
+# The integration lives at the repository root (where the Marketplace installs it from).
 pythonpath = [".."]
 addopts = "-q -p no:cacheprovider"
 filterwarnings = ["ignore::DeprecationWarning"]

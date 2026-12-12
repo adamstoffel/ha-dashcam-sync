@@ -62,7 +62,7 @@ jobs:
       - name: Lint
         working-directory: integration
         # The integration's code is at the repository root (custom_components/), where
-        # HACS installs it from; its tests and tool settings live here.
+        # the Marketplace installs it from; its tests and tool settings live here.
         run: |
           ruff check --config pyproject.toml . ../custom_components
           ruff format --check --config pyproject.toml . ../custom_components
@@ -134,7 +134,7 @@ jobs:
 
   catalog-checks:
     # One repository serves both: the Supervisor finds the app (app/dashcam_sync) through
-    # the root repository.yaml, HACS installs the integration from custom_components/.
+    # the root repository.yaml, the Marketplace (formerly HACS) installs the integration from custom_components/.
     name: hassfest
     runs-on: ubuntu-latest
     steps:
