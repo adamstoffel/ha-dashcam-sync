@@ -40,19 +40,19 @@ It ships as two pieces, tested and released together from this one repository:
 | Piece | What it does | Where it goes |
 | --- | --- | --- |
 | **App** (`app/dashcam_sync/`) | Finds the camera, detects its API family, downloads clips (resumable, verified), restores recording, stores and expires clips, serves a panel and a local API. | This repository, added as an app repository under **Settings › Apps › App store › Repositories**. Images on GHCR, signed with Cosign. |
-| **Integration** (`custom_components/dashcam_sync/`) | Turns the app into devices, entities, a live camera and a clip library. Joins the camera's hotspot through the Supervisor. | This repository, added to HACS as a custom repository (category *Integration*). |
+| **Integration** (`custom_components/dashcam_sync/`) | Turns the app into devices, entities, a live camera and a clip library. Joins the camera's hotspot through the Supervisor. | This repository, added to Home Assistant's Marketplace (**Settings › Marketplace**) as a custom repository (category *Integration*). |
 
-There are two pieces because Home Assistant distributes them differently: apps come from app repositories, integrations from HACS.
+There are two pieces because Home Assistant distributes them differently: apps come from app repositories, custom integrations from the Marketplace.
 
 > **Status: pre-release (`stage: experimental`).** Tested end to end in CI against a fake camera, and on one real camera (an SGK GK720X dashcam on Home Assistant OS); other cameras have not been tested yet. See [What has and has not been verified](#what-has-and-has-not-been-verified) before you rely on it.
 
 ## Install
 
 [![Add the app repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fadamstoffel%2Fha-dashcam-sync)
-[![Open the integration in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=adamstoffel&repository=ha-dashcam-sync&category=integration)
+[![Open the integration in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=adamstoffel&repository=ha-dashcam-sync&category=integration)
 
 1. **Add the app repository** with the first button (or add `https://github.com/adamstoffel/ha-dashcam-sync` under **Settings › Apps › App store › Repositories**), install **Dashcam Sync** and start it.
-2. **Install the integration** with the second button (or add the same URL in **HACS › ⋮ › Custom repositories**, type *Integration*), download **Dashcam Sync**, restart Home Assistant, then confirm the discovered **Dashcam Sync** device.
+2. **Install the integration** with the second button (or add the same URL as a custom repository under **Settings › Marketplace**, type *Integration*), download **Dashcam Sync**, restart Home Assistant, then confirm the discovered **Dashcam Sync** device.
 3. Open **Dashcam Sync** in the sidebar › **Cameras › Add camera**.
 
 Honest expectations: hotspot transfers are slow (often under 1 MB/s) and most mirror-powered cameras turn off with the car, so **event clips are the realistic goal**. Recordings can show other people and plates; everything stays on your hardware. The full walkthrough is in [docs/](docs/index.md) and the app's `DOCS.md`.
@@ -124,7 +124,7 @@ Every claim below is enforced in CI on every push.
 | Real-stack end to end | Fake camera → **real app daemon** → **real integration inside Home Assistant**, nothing mocked in between | 10 tests |
 | Browser tests | Playwright drives the panel: clips list, thumbnails decode, video plays, Keep toggles, retention dry run, the wizard detects the driver; fails on any console error or failed request | 1 script, screenshots as artifacts |
 | Packaging | Manifest, schema, translations, s6 services, AppArmor, security-rating arithmetic, hashed requirements | in the app tests |
-| Pipelines | `hassfest`, the HACS action, hadolint, the Docker image builds and starts, every Home Assistant import exists in the minimum version, CodeQL, Trivy | see [CI](.github/workflows/ci.yml) |
+| Pipelines | `hassfest`, the Marketplace's repository validator (`hacs/action`), hadolint, the Docker image builds and starts, every Home Assistant import exists in the minimum version, CodeQL, Trivy | see [CI](.github/workflows/ci.yml) |
 
 Randomised test order and repeated runs are used to hunt flakiness, and the suites have already caught real bugs that unit tests alone missed (see the changelog).
 
@@ -132,8 +132,8 @@ Randomised test order and repeated runs are used to hunt flakiness, and the suit
 
 ```
 repository.yaml               makes this an app repository (the Supervisor finds app/dashcam_sync)
-hacs.json                     makes this a HACS integration repository
-custom_components/dashcam_sync/   the integration (HACS installs this folder)
+hacs.json                     makes this a Marketplace integration repository (the file keeps its HACS-era name)
+custom_components/dashcam_sync/   the integration (the Marketplace installs this folder)
 app/
   dashcam_sync/               config.yaml, Dockerfile, apparmor.txt, DOCS.md, translations, s6 services
     src/dashcam_sync/         the daemon: engine, drivers/, storage, retention, api, ui_static/
@@ -177,7 +177,7 @@ python scripts/dev.py        # fake camera + daemon: panel on :8099, API on :810
 **Not verified yet:**
 
 - **Other cameras.** The Novatek and HTTP-index drivers, and Viidure cameras other than the SGK firmware above, follow published community documentation and captures, not hardware. Details such as Novatek 3032/3033/3018 (station mode) must be confirmed on a camera; reports and [device profiles](docs/device-profile.md) are welcome.
-- Other hosts (Raspberry Pi, USB Wi-Fi adapters), NAS storage on a real share, inclusion in the HACS default list, and translations beyond English.
+- Other hosts (Raspberry Pi, USB Wi-Fi adapters), NAS storage on a real share, inclusion in the Marketplace catalog, and translations beyond English.
 
 The release workflow refuses a stable tag until `docs/hardware-gate/<version>.md` records a passing hardware matrix, so nothing stable ships without real-camera results.
 

@@ -2,6 +2,10 @@
 
 All notable changes to the integration and the app. Both are released together with the same CalVer version (`YYYY.M.patch`).
 
+## Unreleased
+
+- The docs, the panel and the repair text say **Marketplace** where they said HACS, as Home Assistant 2026.11 does: install and update the integration under **Settings › Marketplace**. The install button opens the repository in the Marketplace. The documentation's front page now says what the app and the integration do before the install steps.
+
 ## 2026.12.0b3
 
 - Repairs named a camera by its id ("Submit to tell polestar_2_dashcam to go back to recording"). They now use its name: the name you gave its device in Home Assistant, else the camera's own name. So does the integration's **Join {camera}'s Wi-Fi** step.

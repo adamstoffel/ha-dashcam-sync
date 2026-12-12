@@ -403,7 +403,7 @@
     },
     "release_mismatch": {
       "title": "Dashcam Sync app and integration are different releases",
-      "description": "The app is {app_release} and the integration is {integration_release}. They are released together, and some features (joining a camera's Wi-Fi, for one) need both to be the same release. Update the integration in HACS and the app under Settings > Apps to the same release, then restart Home Assistant."
+      "description": "The app is {app_release} and the integration is {integration_release}. They are released together, and some features (joining a camera's Wi-Fi, for one) need both to be the same release. Update the integration under Settings > Marketplace and the app under Settings > Apps to the same release, then restart Home Assistant."
     },
     "announced_wifi_adapter": {
       "title": "Home Assistant announces itself on the Wi-Fi adapter",

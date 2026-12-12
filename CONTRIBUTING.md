@@ -4,12 +4,12 @@ Thanks for helping. The most valuable contribution is **a driver for a camera fa
 
 ## Layout
 
-One repository serves both install paths: the root `repository.yaml` makes it an app repository (the Supervisor finds `app/dashcam_sync`), and the root `hacs.json` with `custom_components/` makes it a HACS integration repository.
+One repository serves both install paths: the root `repository.yaml` makes it an app repository (the Supervisor finds `app/dashcam_sync`), and the root `hacs.json` with `custom_components/` makes it an integration repository for Home Assistant's Marketplace (what HACS became in 2026.11; the file keeps its HACS name, and CI's *HACS validation* job runs the Marketplace's validator, `hacs/action`).
 
 | Directory | Contents |
 | --- | --- |
 | `app/` | The Home Assistant app: daemon, drivers, ingress panel, and its tests |
-| `custom_components/dashcam_sync/` | The integration (HACS installs this folder) |
+| `custom_components/dashcam_sync/` | The integration (the Marketplace installs this folder) |
 | `integration/` | The integration's tests and tool settings; run its checks from here |
 | `e2e/`, `blueprints/`, `docs/`, `scripts/` | End-to-end suite, the notification blueprint, documentation, tooling |
 
@@ -62,9 +62,9 @@ It copies the app into the local apps folder (built on that machine) and the int
 - Releases are tags `vYYYY.M.patch` on `main` (betas `vYYYY.M.patchbN`). Release tags are immutable. The release workflow refuses a stable version until the hardware gate for that version passes.
 - **Releases only run by hand, and take two pull requests with the Release workflow between them.** The Supervisor pulls the image of whatever version `app/dashcam_sync/config.yaml` names on `main` as soon as it sees it, so that version moves only once the images exist. In this order:
   1. **Bump the release version.** In a PR, set the new version in the integration's `manifest.json`, the app's `__init__.py` and `app/pyproject.toml`, and add its CHANGELOG entry. Leave `version` in `config.yaml` alone. Merging releases nothing.
-  2. **Run the release.** Actions › **Release** › *Run workflow*, pick `main`, and optionally type the version (it must be the manifest's). The workflow checks the versions and the hardware gate, refuses a version that is already released, runs CI again, builds, signs and pushes both images, and creates the GitHub release (and with it the tag on that commit). HACS has the integration from here. A beta is a regular GitHub release until the first stable release exists, and a prerelease after that: HACS hides prereleases by default, and with no regular release it would offer and install the newest commit on `main` instead. If a job fails, open the run to see which one:
+  2. **Run the release.** Actions › **Release** › *Run workflow*, pick `main`, and optionally type the version (it must be the manifest's). The workflow checks the versions and the hardware gate, refuses a version that is already released, runs CI again, builds, signs and pushes both images, and creates the GitHub release (and with it the tag on that commit). The Marketplace has the integration from here. A beta is a regular GitHub release until the first stable release exists, and a prerelease after that: the Marketplace hides prereleases by default, and with no regular release it would offer and install the newest commit on `main` instead. If a job fails, open the run to see which one:
      - **Before *github-release*:** nothing is offered anywhere yet. Fix the cause and run the workflow again, or use *Re-run failed jobs* for a passing glitch.
-     - **From *github-release* on:** the release and its tag exist and HACS already has the integration, so a new run stops at "is already released". Use *Re-run failed jobs* on that run instead.
+     - **From *github-release* on:** the release and its tag exist and the Marketplace already has the integration, so a new run stops at "is already released". Use *Re-run failed jobs* on that run instead.
      - **Only the last job failed:** the release is out; open the store PR (step 3) by hand.
   3. **Offer it in the app store.** A second PR sets `version` in `config.yaml` to the released version. With the release bot set up (below), the Release run's last job, *Offer it in the app store*, opens that PR (`store-YYYY.M.patch`) and turns on auto-merge, so it merges by itself once CI is green: check that it did. Without the bot, or if opening it failed, the job warns and puts the exact commands in the run's summary; in short, on a branch from the newest `main`, `python scripts/check_versions.py --set-store vYYYY.M.patch`, commit, push, open the PR and merge it once CI is green. **The release is not finished until this PR is merged**: until then Home Assistant does not offer the app update, and anyone who updates the integration gets a repair saying the app is a different release.
 

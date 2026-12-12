@@ -360,11 +360,11 @@ def _prerelease_step(
 @pytest.mark.parametrize(
     ("tag", "released", "prerelease"),
     [
-        # No stable release yet: a beta is a regular release, so HACS offers and installs
-        # it (HACS hides prereleases by default and then offers the newest commit on main).
+        # No stable release yet: a beta is a regular release, so the Marketplace offers and installs
+        # it (it hides prereleases by default and then offers the newest commit on main).
         ("v2026.12.0b2", ["v2026.12.0b1", "v2026.11.0b2"], "false"),
         ("v2026.12.0b2", [], "false"),
-        # Once a stable release exists, betas are prereleases again, so HACS offers them
+        # Once a stable release exists, betas are prereleases again, so the Marketplace offers them
         # only to those who turned Pre-release on.
         ("v2027.1.0b1", ["v2026.12.0", "v2026.12.0b2"], "true"),
         ("v2027.1.0b1", ["v2026.12.0b2", "v2026.12.0"], "true"),
