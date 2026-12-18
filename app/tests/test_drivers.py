@@ -356,8 +356,8 @@ async def test_forced_driver_and_unsupported(
 ) -> None:
     with pytest.raises(UnsupportedCamera):
         await detect(session, [novatek_cam.host], forced="viidure_app")
-    with pytest.raises(UnsupportedCamera):
-        await detect(session, ["127.0.0.1:1"])  # nothing listens
+    with pytest.raises(LinkLost):
+        await detect(session, ["127.0.0.1:1"])  # nothing listens: gone, not unsupported
     det = await detect(session, [novatek_cam.host], forced="novatek")
     assert det.driver.name == "novatek"
 

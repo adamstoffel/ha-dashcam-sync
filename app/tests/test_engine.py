@@ -352,6 +352,24 @@ async def test_unsupported_camera_sets_flag_and_stops(
         await cam.stop()
 
 
+async def test_camera_that_vanished_is_link_lost_not_unsupported(
+    tmp_path: Path, session: aiohttp.ClientSession, novatek_cam: FakeCamera
+) -> None:
+    # A visit died with the restore pending, then the camera dropped off the
+    # network (car switched off). The retry finds every port closed: that is a
+    # lost link, not an unsupported camera, and must not raise the repair issue.
+    env = make_env(tmp_path, session, novatek_cam)
+    await env.session()
+    assert env.worker.status.driver == "novatek"
+    env.flags.set("car", "novatek", novatek_cam.host)
+    await novatek_cam.stop()
+    stats = await env.session()
+    assert stats.result == "link_lost"
+    assert not env.worker.status.unsupported
+    assert env.flags.get("car") is not None  # restore stays pending
+    env.catalog.close()
+
+
 async def test_storage_full_stops_the_session(
     tmp_path: Path, session: aiohttp.ClientSession, novatek_cam: FakeCamera
 ) -> None:
