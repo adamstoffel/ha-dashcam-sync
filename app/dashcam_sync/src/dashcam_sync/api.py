@@ -23,7 +23,7 @@ from pydantic import BaseModel, ValidationError
 from . import API_VERSION, __version__
 from .catalog import TARGET_LOCAL, TARGET_NETWORK
 from .detect import detect
-from .errors import ConfigError, DashcamError, UnsupportedCamera
+from .errors import ConfigError, DashcamError, LinkLost, UnsupportedCamera
 from .hostcheck import validate_camera_host
 from .models import Kind
 from .options import (
@@ -708,7 +708,7 @@ async def wizard_probe(request: web.Request) -> web.Response:
     assert d.session is not None
     try:
         detection = await detect(d.session, hosts, forced=forced)
-    except UnsupportedCamera:
+    except (UnsupportedCamera, LinkLost):
         return web.json_response({"supported": False, "hosts": hosts})
     await detection.driver.close()
     probe = detection.probe
