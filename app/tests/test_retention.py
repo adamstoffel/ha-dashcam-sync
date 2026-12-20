@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 from pathlib import Path
+from unittest import mock
 
 from conftest import at
 from dashcam_sync.catalog import TARGET_LOCAL, Catalog, ClipRow, CopyRow
@@ -138,7 +139,11 @@ def add_clip(catalog: Catalog, storage: StorageManager, name: str, kind: Kind, s
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"x" * 10)
     path.with_suffix(".jpg").write_bytes(b"j")
-    catalog.complete_clip(row.id, sha256="s", target=TARGET_LOCAL, path=str(path), size=10)
+    # Downloaded when it was recorded, not at the wall clock: a clip never ages from
+    # before its download (reference_time), so a real-time download made these tests
+    # depend on the date they run (they began failing on 2026-12-12).
+    with mock.patch("dashcam_sync.catalog.time.time", return_value=start.timestamp()):
+        catalog.complete_clip(row.id, sha256="s", target=TARGET_LOCAL, path=str(path), size=10)
     return row, path
 
 

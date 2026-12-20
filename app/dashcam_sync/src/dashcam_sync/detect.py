@@ -11,7 +11,7 @@ import aiohttp
 
 from .drivers import DRIVER_BY_NAME, DRIVERS, BaseDriver
 from .drivers.http import CameraHttp, tcp_open
-from .errors import UnsupportedCamera
+from .errors import LinkLost, UnsupportedCamera
 from .models import Probe
 
 _LOGGER = logging.getLogger(__name__)
@@ -86,14 +86,20 @@ async def detect(
             _LOGGER.info("Cached driver %s no longer claims %s", cls.name, host)
 
     classes = [c for c in DRIVERS if forced in ("auto", c.name)]
+    reachable = False
     for host in hosts:
         ports = await fingerprint(host)
         if not any(ports.values()):
             continue
+        reachable = True
         for cls in classes:
             driver = cls(CameraHttp(session, host))
             probe = await driver.probe(host)
             if probe is not None:
                 probe.fingerprint["ports"] = sorted(p for p, ok in ports.items() if ok)
                 return Detection(probe, driver, ports)
+    if not reachable:
+        # Nothing answered at all: the camera is gone (car off, link dropped),
+        # which is not the same as a camera no driver understands.
+        raise LinkLost(f"no camera answered on any of {hosts}")
     raise UnsupportedCamera(f"no driver claimed any of {hosts}")
