@@ -2,6 +2,10 @@
 
 All notable changes to the integration and the app. Both are released together with the same CalVer version (`YYYY.M.patch`).
 
+## Unreleased
+
+- Fixed: a camera that went away mid-visit (the car switched off) was reported as **unsupported**, with an *Unsupported camera* repair and a sync failure, when the next contact found nothing answering at all. A camera that answers on no port is now a lost link: the restore stays pending for the next contact, and no repair is raised. A camera that answers but no driver understands is still unsupported.
+
 ## 2026.12.0b3
 
 - Repairs named a camera by its id ("Submit to tell polestar_2_dashcam to go back to recording"). They now use its name: the name you gave its device in Home Assistant, else the camera's own name. So does the integration's **Join {camera}'s Wi-Fi** step.
