@@ -1,3 +1,7 @@
 pytest-homeassistant-custom-component==0.13.375
+# habluetooth 10 removed util.recover_adapter, which that test package's
+# bluetooth fixture still patches, so every test errors at setup. Drop this
+# pin when the test package is bumped past it.
+habluetooth<10
 pytest-cov
 ruff

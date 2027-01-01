@@ -84,7 +84,7 @@ jobs:
           if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
             echo "::error::$TAG already points at another commit ($tagged)."; exit 1
           fi
-      # HACS hides prereleases unless a user turns Pre-release on, and with no other
+      # The Marketplace (formerly HACS) hides prereleases unless a user turns Pre-release on, and with no other
       # release it offers and installs the newest commit on main instead. So until the
       # first stable release, a beta is published as a regular release; after it, betas
       # are prereleases again and stable users only see stable versions.
@@ -100,7 +100,7 @@ jobs:
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No stable release yet: $TAG is published as a regular release, so HACS offers it without Pre-release."
+            echo "::notice::No stable release yet: $TAG is published as a regular release, so the Marketplace offers it without Pre-release."
           fi
 
   ci:
@@ -276,7 +276,7 @@ jobs:
             sed "s/@V@/$v/g" <<'EOF'
           ## Next step: offer @V@ in the app store
 
-          The images and the GitHub release are published, so HACS has the integration. Home Assistant offers the **app** update only once `version` in `app/dashcam_sync/config.yaml` on `main` says @V@. Until then, anyone who updates the integration gets a repair saying the app is a different release. This run did not open that pull request (the release bot is not set up, or opening it failed: see above). From a clone of the repository:
+          The images and the GitHub release are published, so the Marketplace has the integration. Home Assistant offers the **app** update only once `version` in `app/dashcam_sync/config.yaml` on `main` says @V@. Until then, anyone who updates the integration gets a repair saying the app is a different release. This run did not open that pull request (the release bot is not set up, or opening it failed: see above). From a clone of the repository:
 
           ```sh
           git fetch origin

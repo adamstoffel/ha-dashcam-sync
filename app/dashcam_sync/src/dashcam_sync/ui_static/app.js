@@ -173,8 +173,8 @@ const STATUS_TEXT = { idle: "idle", detecting: "detecting", preparing: "preparin
 const pairingProblem = (p) => {
   if (!p) return "";  // an app too old to tell: nothing to say
   const setup = `<a href="/config/integrations/integration/dashcam_sync" target="_top">Settings › Devices &amp; services</a>`;
-  if (!p.connected) return `<b>The Dashcam Sync integration is not connected.</b> Home Assistant cannot join camera Wi-Fi, and has no Dashcam Sync entities or clips in Media, until it is. Add it under ${setup} (a discovered Dashcam Sync is usually waiting there), or install it from HACS first.`;
-  if (!p.matches) return `<b>The app and the integration are different releases.</b> App ${esc(p.app_release)}, integration ${p.version ? esc(p.version) : "older than 2026.11.0b2"}. Update the integration in HACS and the app under <a href="/config/apps" target="_top">Settings › Apps</a> to the same release, then restart Home Assistant.`;
+  if (!p.connected) return `<b>The Dashcam Sync integration is not connected.</b> Home Assistant cannot join camera Wi-Fi, and has no Dashcam Sync entities or clips in Media, until it is. Add it under ${setup} (a discovered Dashcam Sync is usually waiting there), or install it from the Marketplace first (<b>Settings › Marketplace</b>).`;
+  if (!p.matches) return `<b>The app and the integration are different releases.</b> App ${esc(p.app_release)}, integration ${p.version ? esc(p.version) : "older than 2026.11.0b2"}. Update the integration under <b>Settings › Marketplace</b> and the app under <a href="/config/apps" target="_top">Settings › Apps</a> to the same release, then restart Home Assistant.`;
   return "";
 };
 async function checkPairing() {
