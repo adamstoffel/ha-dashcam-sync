@@ -18,8 +18,8 @@ Most dashcams keep their footage on an SD card that you can only reach through t
 
 - **It finds the camera when the car arrives.** It watches for the camera every 15 seconds, and every 3 seconds for a few minutes after a hint such as your car's device tracker coming home.
 - **It fetches what matters first.** Event clips (a bump or a button press), then parking clips, then the most recent normal driving. Hotspot links are slow, so the order decides what you actually get.
-- **Downloads survive a dropped link.** A transfer that stops when the car drives off resumes where it left off next time. Every file is checked against the camera's listing and hashed before it is kept.
-- **The camera goes back to recording.** Cameras stop recording while files are copied off them. Dashcam Sync switches recording back on after every session, and after an error, a crash or a power cut, before it does anything else.
+- **Downloads survive a dropped link.** A transfer that stops when the car drives off resumes where it left off next time, on cameras that honour HTTP Range requests; a camera that ignores them sends that file again from the start. Every file is checked against the camera's listing and hashed before it is kept.
+- **The camera goes back to recording.** Some cameras (those with a Novatek chip) stop recording while their files are listed; others keep recording throughout. Dashcam Sync switches a stopped camera back to recording after every session. If that fails, because of an error, a crash, a power cut or the car driving off, the restore stays pending and is the first thing it does at the next contact.
 - **Clips land where you keep media.** Under `/media/dashcam_sync`, on a NAS share, or both, converted to `.mp4` with a thumbnail. Retention rules delete old normal clips first and keep event clips longest.
 - **Home Assistant sees all of it.** A device per camera, sensors for its state and queue, an event for each new clip (for notifications and automations), a live view, and the clips in **Media**.
 
@@ -49,7 +49,7 @@ The app is built to ask Home Assistant for as little as possible: it does not us
 ## Honest expectations
 
 - Hotspot transfers are slow, often under 1 MB/s. Event clips are the realistic goal; a full day of driving rarely finishes.
-- Most cameras powered from a mirror or a cigarette lighter turn off with the car. They are reachable while the car is on, or while it is parked within the adapter's range.
+- Most cameras powered from a mirror or a cigarette lighter turn off with the car, so they are reachable only while the car is on and within range: in practice, the minutes between arriving and switching off. A camera on a constant supply or in parking mode can also be reached while the car is parked within range.
 - Recordings show other people and licence plates. Everything stays on your hardware: no cloud, no telemetry.
 - It is in beta. One camera model has been tested on real hardware; see the [README](https://github.com/adamstoffel/ha-dashcam-sync#what-has-and-has-not-been-verified) for what has and has not been verified.
 
